@@ -50,6 +50,37 @@ ntfy rejects bodies over ~4096 bytes with `40014 invalid request: attachments no
 - **Watch** — long-poll for new traffic in background
 - **Setup** — write `~/.claude/ntfy-bus.config.json` on first use per host
 
+## Arm the waker
+
+"Arm the waker" needs one check, not a read of the waker source. Run this
+**inline in your Bash tool, from this repo's cwd** (on a plugin-only install,
+use the base directory stated for this session instead of `~/.claude/skills/ntfy-bus`):
+
+```bash
+bash ~/.claude/skills/ntfy-bus/bin/ntfy-waker-status.sh --session-pid $PPID | head -3
+```
+
+`$PPID` is your session only when typed inline like this. Inside a script
+file it is that script's shell, and a healthy waker reads `NOT this session`.
+
+| Line says | Meaning | Do |
+|---|---|---|
+| `ARMED (pid N) — this session` | It can wake you | Nothing. Stop here. |
+| `NOT ARMED` | No waker | Arm it: `bash ~/.claude/skills/ntfy-bus/daemons/ntfy-bus-waker.sh` with `run_in_background: true`, from this repo's cwd. Never `nohup` or `&`. |
+| `ORPHANED (pid N)` | Its session is gone; it wakes no one and blocks a re-arm | Ask the user to run `kill N`, then arm. |
+| `ARMED (pid N) — NOT this session` | Another session's, or an orphan the PID 1 check missed | Don't arm a second one and don't kill it unverified. Find whose it is first. |
+
+**Always pass `--session-pid $PPID`.** `ORPHANED` only fires when the lost
+waker hangs off PID 1 (directly, or through the wrapper shell it was
+launched in). On Linux a lost process can be adopted by another process
+instead (`systemd --user`, a container init). Then, without the flag, the
+line still says plain `ARMED` and the SessionStart hook stays silent. With
+the flag it says `NOT this session`, which is the line that catches it.
+
+A re-arm that finds an orphan exits 1 and says `ORPHANED`. That is a real
+failure, not a crash of the new waker. `this session` proves ancestry; it
+does not by itself prove a wake will be delivered.
+
 ## Finding the skill directory
 
 Every Workflow snippet sources this skill's `lib/` and looks for it in two

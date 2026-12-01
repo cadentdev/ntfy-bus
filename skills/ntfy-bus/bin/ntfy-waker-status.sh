@@ -55,8 +55,29 @@
 # prefers /proc (Linux) and falls back to lsof; prints "?" rather than failing
 # if neither is available. mtime tries BSD stat(1) then GNU stat(1).
 #
-# Usage: ntfy-waker-status.sh
+# ANCESTRY (issue #66): "armed" is not "will wake ME". A waker can outlive its
+# session (reparented to PID 1, pidfile kept): alive, right command, wakes no
+# one. So the first line also says whose session the waker belongs to. An
+# orphan (parent PID 1) is always reported, no argument needed. "This session
+# or not" needs the caller's session pid, because only the caller knows it:
+# run this INLINE from the agent's Bash tool and pass $PPID. Run from a script
+# file, $PPID is that script's shell and a healthy waker reads NOT this session.
+#
+# Usage: ntfy-waker-status.sh [--session-pid PID]
 set -u
+
+SESSION_PID=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --session-pid)
+      SESSION_PID="${2:-}"
+      case "$SESSION_PID" in
+        ''|*[!0-9]*) echo "usage: ntfy-waker-status.sh [--session-pid PID] (PID must be a number; pass \$PPID from the agent's Bash tool)" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
+    *) echo "usage: ntfy-waker-status.sh [--session-pid PID]" >&2; exit 2 ;;
+  esac
+done
 
 # Portable symlink resolver — keep in sync with bin/check.sh (pre-lib bootstrap).
 bus_resolve() {
@@ -177,7 +198,19 @@ if [ -n "$ME" ]; then
   echo "This repo's identity ($ME):"
   my_pid=$(cat "$MY_PIDFILE" 2>/dev/null)
   if is_alive "$my_pid" && is_known_waker "$my_pid"; then
-    echo "  session waker: ARMED (pid $my_pid)"
+    # Orphan first: it wins over any session answer, and must not say ARMED.
+    # Session-waker job only: a daemon under PID 1 is normal (see the table).
+    if [ "$(waker_job "$my_pid")" = "waker" ] && ntfy_pid_orphaned "$my_pid"; then
+      echo "  session waker: ORPHANED (pid $my_pid) — its session is gone (it hangs off PID 1): it cannot wake anyone, and its pidfile blocks a re-arm"
+      echo "    stop it (kill $my_pid) — the user's call — then arm again. Mail is safe in the inbox meanwhile."
+    elif [ -z "$SESSION_PID" ]; then
+      echo "  session waker: ARMED (pid $my_pid)"
+    elif ntfy_pid_descends_from "$my_pid" "$SESSION_PID"; then
+      echo "  session waker: ARMED (pid $my_pid) — this session"
+    else
+      echo "  session waker: ARMED (pid $my_pid) — NOT this session (another session's, or an orphan this host's PID check misses)"
+      echo "    do not arm a second one, and do not kill it unverified: find whose it is first (ps -o pid,ppid,command -p $my_pid)."
+    fi
   elif is_alive "$my_pid"; then
     # Alive but not a script we recognise. Saying NOT ARMED here would hint
     # the reader into arming a SECOND waker next to a live one.
@@ -296,7 +329,12 @@ printf '%s\n' "$evidence" | cut -f1 | sort -u | while IFS= read -r key; do
     job="-"
     if is_alive "$pid"; then
       job=$(waker_job "$pid")
-      if is_known_waker "$pid"; then
+      # Issue #66: a SESSION waker under PID 1 is an orphan (alive, wakes no
+      # one). The durable daemon runs under launchd/systemd, so PID 1 is its
+      # normal parent: never call the daemon orphaned.
+      if [ "$job" = "waker" ] && ntfy_pid_orphaned "$pid"; then
+        status="ORPHANED"
+      elif is_known_waker "$pid"; then
         status="armed"
       else
         status="alive (unknown cmd)"

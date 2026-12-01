@@ -10,6 +10,40 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.6] — 2026-12-01
+
+"Armed" now says whether the waker can wake **you**.
+
+### Fixed
+- **An orphaned session waker no longer reads as armed** (#66). A waker can
+  outlive its session: reparented to PID 1, pidfile kept, alive, and unable
+  to wake anyone. Before, the status tool said `ARMED`, the SessionStart hook
+  stayed silent, and a re-arm exited 0 with "already armed". Now:
+  - `bin/ntfy-waker-status.sh` prints `ORPHANED (pid N)` for it, on the
+    first line and in the host table. The durable daemon runs under
+    launchd/systemd, so PID 1 is normal for it and it is never called
+    orphaned.
+  - `hooks/arm-bus-waker.sh` reports the orphan and the `kill` line.
+  - A re-arm against an orphan prints `ORPHANED` and **exits 1**, so the
+    task reads as a failure. It does not kill the orphan; that is the user's
+    call.
+
+### Added
+- **`ntfy-waker-status.sh --session-pid PID`** (#66). Run inline from the
+  agent's Bash tool with `$PPID`, the first line says `ARMED (pid N) — this
+  session` or `— NOT this session`. Without the flag the output is unchanged.
+- **"Arm the waker" in SKILL.md**: one check and a table of what to do, so
+  arming no longer means reading the waker source.
+
+### Known limits
+- "Orphaned" means the waker hangs off PID 1, directly or through the
+  wrapper shell it was launched in (the usual shape after a session crash).
+  On Linux an orphan may land on a subreaper
+  (systemd --user, a container init) instead. Then the hook stays silent
+  and the status tool without `--session-pid` still says `ARMED`; only
+  `--session-pid $PPID` catches it (`NOT this session`). Tested on macOS
+  only; needs a Linux check before relying on it there.
+
 ## [0.3.5] — 2026-11-17
 
 An inbox line nobody can read is no longer lost in silence.
