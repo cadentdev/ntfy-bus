@@ -79,6 +79,30 @@ for sh in $SHELLS; do
   emit u2 "Dana->ALL: fine too"
   assert_eq "two unreadable lines" "2" "$(count_in "$sh")"
   cleanup
+
+  echo "C5 ($sh): a last line still being written is not counted (#68)"
+  new_env; mkdir -p "$ROOT/.claude/skills"; ln -s "$SKILL_ROOT" "$ROOT/.claude/skills/ntfy-bus"
+  emit w1 "Dana->TestAgent: fine"
+  printf '{"event":"message","id":"w2","time":1,"tit' >> "$INBOX"
+  assert_eq "the line in flight is not unreadable yet" "0" "$(count_in "$sh")"
+  printf '\n' >> "$INBOX"
+  assert_eq "once it ends torn, it is counted" "1" "$(count_in "$sh")"
+  cleanup
+
+  echo "C6 ($sh): a torn half glued after a good message is counted, and the good one is listed (#67)"
+  new_env; mkdir -p "$ROOT/.claude/skills"; ln -s "$SKILL_ROOT" "$ROOT/.claude/skills/ntfy-bus"
+  printf '{"event":"message","id":"k1","time":1,"title":"Dana->TestAgent: whole","message":"b"}{"event":"message","id":"k2","title":"Dana->TestAgent: Ali\n' >> "$INBOX"
+  assert_eq "one unreadable line" "1" "$(count_in "$sh")"
+  assert_eq "the good half is listed" "1" "$(run_in "$sh" | grep -c '"id":"k1"')"
+  cleanup
+
+  echo "C7 ($sh): a line torn mid-emoji is counted, and so is a torn line after it (review of #67/#68)"
+  new_env; mkdir -p "$ROOT/.claude/skills"; ln -s "$SKILL_ROOT" "$ROOT/.claude/skills/ntfy-bus"
+  emit e1 "Dana->TestAgent: fine"
+  printf '{"event":"message","id":"e2","time":1,"title":"Dana->TestAgent: look \360\237\n' >> "$INBOX"
+  printf '%s\n' '{"event":"message","id":"e3","tit' >> "$INBOX"
+  assert_eq "both torn lines counted" "2" "$(LC_ALL=en_US.UTF-8 count_in "$sh")"
+  cleanup
 done
 
 

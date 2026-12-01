@@ -105,4 +105,44 @@ assert_eq "newline/tab in an id fold to a space" "a b c" "$(key_of '{"id":"a\nb\
 assert_eq "key is always exactly one line" "1" \
   "$(key_of '{"id":{"k":[1,2]},"title":"x\ny"}' | wc -l | tr -d ' ')"
 
+# --- unreadable_line / line_leftovers (issues #59, #67) ---
+bad() { printf '%s\n' "$1" | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line'; }
+left() { printf '%s\n' "$1" | jq -R -r "$BUS_ROUTING_DEFS"' line_leftovers'; }
+
+echo "R23: unreadable_line — a torn half glued after a good message is reported (#67)"
+assert_eq "a whole message is readable"          "false" "$(bad '{"id":"a"}')"
+assert_eq "two good glued messages are readable" "false" "$(bad '{"id":"a"}{"id":"b"}')"
+assert_eq "a blank line is not unreadable"       "false" "$(bad '   ')"
+assert_eq "junk JSON is not unreadable"          "false" "$(bad '42')"
+assert_eq "a torn line is unreadable"            "true"  "$(bad '{"id":"b","tit')"
+assert_eq "good then torn is unreadable"         "true"  "$(bad '{"id":"a"}{"id":"abc","title":"Ali')"
+assert_eq "torn then good is unreadable"         "true"  "$(bad '{"id":"abc","tit}{"id":"a"}')"
+assert_eq "good, torn, good is unreadable"       "true"  "$(bad '{"id":"a"}{"id":"x","ti}{"id":"c"}')"
+assert_eq "a valid object with }{ in a string is readable" "false" "$(bad '{"id":"x","title":"a}{b"}')"
+
+echo "R24: line_leftovers — only the text that did not parse, as it stands in the file (#67)"
+assert_eq "good then torn: the torn half" '{"id":"abc","title":"Ali' \
+  "$(left '{"id":"a"}{"id":"abc","title":"Ali')"
+assert_eq "a wholly torn line: the whole line" '{"id":"b","tit' "$(left '{"id":"b","tit')"
+assert_eq "a readable line leaves nothing" "" "$(left '{"id":"a"}{"id":"b"}')"
+assert_eq "the good half is still recovered" '"a"' \
+  "$(objs '{"id":"a"}{"id":"abc","title":"Ali' | tr -d '\n')"
+
+echo "R25: bus_complete_lines — a last line with no newline is held back (#68)"
+assert_eq "only finished lines pass" "one" "$(printf 'one\ntw' | bus_complete_lines)"
+assert_eq "a finished file passes whole" "2" "$(printf 'one\ntwo\n' | bus_complete_lines | wc -l | tr -d ' ')"
+assert_eq "NULs are stripped" "ab" "$(printf 'a\0\0b\n' | bus_complete_lines)"
+# A write torn mid-emoji leaves an invalid UTF-8 byte. macOS tr in a UTF-8
+# locale stops there ("Illegal byte sequence") and drops every later line.
+assert_eq "an invalid byte does not cut the stream" "3" \
+  "$(printf 'a\nbad \360\237\nc\n' | LC_ALL=en_US.UTF-8 bus_complete_lines 2>/dev/null | wc -l | tr -d ' ')"
+_bus_l=precious; printf 'x\n' | bus_complete_lines >/dev/null
+assert_eq "the loop variable does not leak into the caller" "precious" "$_bus_l"
+if command -v zsh >/dev/null 2>&1; then
+  assert_eq "no leak in zsh either" "precious" \
+    "$(zsh -c '. "$1"; _bus_l=precious; printf "x\n" | bus_complete_lines >/dev/null; print -r -- "$_bus_l"' _ "$SKILL_ROOT/lib/routing.sh")"
+  assert_eq "same in zsh" "one" \
+    "$(zsh -c '. "$1"; printf "one\ntw" | bus_complete_lines' _ "$SKILL_ROOT/lib/routing.sh")"
+fi
+
 finish

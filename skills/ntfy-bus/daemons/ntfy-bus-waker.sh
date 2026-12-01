@@ -50,7 +50,7 @@
 #
 # Unreadable lines (issue #59): a line jq cannot parse (unreadable_line in
 # lib/routing.sh) may be a lost message, so it wakes too, with an
-# "UNREADABLE:" notice showing the line's start. It goes in the same ledger
+# "UNREADABLE:" notice showing the start of the part that did not parse. It goes in the same ledger
 # under a content key ("unreadable:<cksum>"), so it is reported ONCE, not on
 # every arm. A last line with no newline yet may still be being written; it
 # is not scanned until it is complete.
@@ -212,28 +212,29 @@ mark_seen() { bus_mark_seen "$1" "$SEEN" "$SEEN_CAP" "$SEEN_KEEP"; }
 # msg_key (same lib) is the ledger key, shared with the durable daemon.
 #
 # An unreadable line (#59) comes out as "unreadable:<whole line><US>unreadable
-# <US><its first 120 chars>"; rekey (below) turns the whole line into a short
-# content key. It cannot be routed, so it is reported whoever it was for.
+# <US><first 120 chars of the part that did not parse>"; rekey (below) turns
+# the whole line into a short content key. It cannot be routed, so it is
+# reported whoever it was for. A line can be BOTH (#67): "{good}{torn" gives
+# the notice for the torn half and the good message, each under its own key.
 match_scan() {
   jq -R -r --arg me "$id_lc" --arg f "$FILTERS" --arg noise "$NOISE" "$BUS_ROUTING_DEFS"'
       def fold: gsub("[\t\n\r\u001f]"; " ");
-      if unreadable_line then "unreadable:\(fold)\u001funreadable\u001f\(.[0:120] | fold)"
-      else
-      inbox_objects
+      (if unreadable_line
+       then "unreadable:\(fold)\u001funreadable\u001f\([line_leftovers][0] | .[0:120] | fold)"
+       else empty end),
+      (inbox_objects
       | select(.event == "message")
       | select(addressed_to($f))
       | select(msg_sender != $me)
       | select((msg_sender | test($noise)) | not)
-      | "\(msg_key)\u001f\(.time | if type == "number" then (try (todate | .[0:10]) catch "undated") else "undated" end)\u001f\(.title // "" | tostring | fold)"
-      end' 2>/dev/null
+      | "\(msg_key)\u001f\(.time | if type == "number" then (try (todate | .[0:10]) catch "undated") else "undated" end)\u001f\(.title // "" | tostring | fold)")
+      ' 2>/dev/null
 }
-# Only newline-terminated lines: `read` fails on a last line with no newline,
-# so a line still being written is left for a later scan (the in-arm baseline
-# is a newline count, so it is picked up once complete).
-# NULs are stripped first: bash 3.2's `read` (macOS /bin/bash) stops at a NUL,
-# so a line led by the zeros a crash leaves came through empty and vanished
-# unreported; bash 5 drops them. tr makes every bash see the same line.
-complete_lines() { local l; tr -d '\000' | while IFS= read -r l; do printf '%s\n' "$l"; done; }
+# Only newline-terminated lines (bus_complete_lines, lib/routing.sh): a line
+# still being written is left for a later scan (the in-arm baseline is a
+# newline count, so it is picked up once complete). It also strips the NULs
+# a crash leaves, which made bash 3.2 lose the line unreported.
+complete_lines() { bus_complete_lines; }
 # Replace an unreadable line's text with "unreadable:<crc>:<bytes>" (POSIX
 # cksum) so its ledger key is short and one line. Messages pass through.
 rekey() {
