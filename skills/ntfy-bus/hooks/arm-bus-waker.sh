@@ -85,7 +85,23 @@ if [ -f "$PIDFILE" ]; then
   pid=$(cat "$PIDFILE" 2>/dev/null)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null \
      && ps -p "$pid" -o command= 2>/dev/null | grep -q "ntfy-bus-waker"; then
-    exit 0   # already armed — nothing to say
+    # Issue #66: an orphan (parent PID 1) passes the two checks above, but its
+    # session is gone, so it can wake no one. Silence here read as "armed".
+    if ntfy_pid_orphaned "$pid"; then
+      cat <<EOF
+[bus-waker] Your ntfy bus waker (identity: ${ID}, pid ${pid}) is ORPHANED: its
+session is gone (it now hangs off PID 1), so it cannot wake you, and its
+pidfile blocks a re-arm. Bus wake is OFF. Ask the user to stop it:
+
+    kill ${pid}
+
+Then arm a new one with run_in_background = true, from this repo's cwd:
+    bash ${WAKER}
+Not with nohup, '&' or a subshell: a detached launch cannot wake you.
+Your mail is safe in the inbox file meanwhile.
+EOF
+    fi
+    exit 0   # armed (or orphan reported above)
   fi
 fi
 
@@ -108,9 +124,12 @@ fires within seconds and says 'backlog' is not a crash: it is every message
 that was waiting when you armed, reported once. Re-arm it; it then stays up
 until the next message arrives.
 
-To check later whether YOUR waker is still armed, run:
-    bash ${STATUS}
-That is the real check. For a quick look, a waker started by this version
+To check later whether YOUR waker is still armed, run this inline in your
+Bash tool (not from a script file: \$PPID must be your session):
+    bash ${STATUS} --session-pid \$PPID | head -3
+That is the real check. 'this session' means it can wake you.
+'ORPHANED' or 'NOT this session' means it cannot.
+Don't read the waker source to decide. For a quick look, a waker started by this version
 ends its command line with its identity:
     ps -ax -o pid=,command= | grep 'ntfy-bus-waker.sh ${ID}\$'
 Do NOT conclude you are armed because some 'ntfy-bus-waker.sh' is running —

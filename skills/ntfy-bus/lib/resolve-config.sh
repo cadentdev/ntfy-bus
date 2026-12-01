@@ -224,6 +224,55 @@ ntfy_daemon_pidfile() { # $1 = config path -> the daemon's pidfile; empty = not 
   return 0
 }
 
+# Waker ancestry (issue #66). A waker can outlive the session that armed it:
+# the process keeps running, reparented to PID 1, and keeps its pidfile. It is
+# alive and runs the right command, so every liveness check calls it armed,
+# but it can no longer wake anyone. These helpers are the ONE definition of
+# "orphaned" and "belongs to that session" for the status tool, the arm hook
+# and the waker's own re-arm guard.
+#
+# Two orphan shapes, both seen as process trees on a real host:
+#   1. waker -> PID 1 (the wrapper shell died with the session).
+#   2. waker -> wrapper shell -> PID 1. Claude Code runs a background command
+#      as `<shell> -c "…"`, and that wrapper waits on the waker. If the session
+#      dies uncleanly (crash, SIGKILL, pane closed) the wrapper survives and is
+#      the one reparented; the waker's own parent never becomes 1.
+# Shape 2 counts only when that parent is a SHELL, so a waker run under some
+# other PID-1 child (a tmux server's shell is not one: its parent is tmux) is
+# not flagged.
+#
+# Limit, stated so nobody over-reads it: on Linux an orphan can land on a
+# subreaper (systemd --user, a container init) instead of PID 1; that case is
+# NOT detected here. Asking with a session pid (ntfy_pid_descends_from)
+# still catches it.
+ntfy_pid_ppid() { # $1 = pid -> its parent pid, empty if gone
+  ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '
+}
+ntfy_pid_is_shell() { # $1 = pid -> success if it runs sh/bash/zsh/dash/ksh
+  local c
+  c=$(ps -o comm= -p "$1" 2>/dev/null)
+  c=${c##*/}; c=${c#-}
+  case "$c" in sh|bash|zsh|dash|ksh) return 0 ;; esac
+  return 1
+}
+ntfy_pid_orphaned() { # $1 = pid -> success if its session is gone (shapes above)
+  local pp
+  pp=$(ntfy_pid_ppid "$1")
+  [ "$pp" = "1" ] && return 0
+  case "$pp" in ''|*[!0-9]*) return 1 ;; esac
+  ntfy_pid_is_shell "$pp" && [ "$(ntfy_pid_ppid "$pp")" = "1" ]
+}
+ntfy_pid_descends_from() { # $1 = pid, $2 = ancestor -> success if $2 is $1 or above it
+  local p="$1" n=0
+  while [ $n -lt 64 ]; do
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$p" -gt 1 ] || return 1
+    [ "$p" = "$2" ] && return 0
+    p=$(ntfy_pid_ppid "$p"); n=$((n + 1))
+  done
+  return 1
+}
+
 # Caller-side gate for the contract above (issue #8): anything about to ACT on
 # the bus calls this immediately after sourcing and STOPS on failure — never
 # substitutes an identity of its own. The resolver declining to guess is only

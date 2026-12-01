@@ -64,6 +64,12 @@ esac
 tool=$(printf '%s\n' "$out" | grep -o '/[^ ]*bin/ntfy-waker-status.sh' | head -1)
 [ -n "$tool" ] && [ -f "$tool" ] && pass "the named status tool exists" \
   || fail "the named status tool exists (got: '$tool')"
+# Issue #66: the check must ask about THIS session, with $PPID left literal
+# for the agent's shell to expand (an expanded pid would be the hook's).
+case "$out" in
+  *"ntfy-waker-status.sh --session-pid \$PPID | head -3"*) pass "prompt passes \$PPID literally" ;;
+  *) fail "prompt passes \$PPID literally" ;;
+esac
 # The whole line, anchor and quotes included: a prompt that renders a broken
 # or unanchored command is worse than none.
 want="    ps -ax -o pid=,command= | grep 'ntfy-bus-waker.sh TestAgent\$'"

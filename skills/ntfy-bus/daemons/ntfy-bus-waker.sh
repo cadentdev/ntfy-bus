@@ -338,6 +338,15 @@ if ! claim_pidfile; then
   # review; `ps -p` is portable across macOS + Linux, unlike /proc).
   if [ -n "$old" ] && kill -0 "$old" 2>/dev/null \
      && ps -p "$old" -o command= 2>/dev/null | grep -q "$SELF"; then
+    # Issue #66: an ORPHANED waker (its session is gone, parent is PID 1) is
+    # alive and holds the pidfile, but can wake no one. Reporting it as
+    # "already armed" with exit 0 arrived as a normal task completion, so the
+    # agent believed it was armed. Exit 1 so the task reads as a failure. It
+    # is NOT killed here: stopping a process is the user's call.
+    if ntfy_pid_orphaned "$old"; then
+      echo "waker for $ME is ORPHANED (pid $old): its session is gone, so it cannot wake anyone, and its pidfile blocks this arm. Stop it (kill $old), then arm again." >&2
+      exit 1
+    fi
     echo "waker already armed for $ME (pid $old) — exiting without stacking"
     exit 0
   fi
