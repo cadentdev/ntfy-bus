@@ -481,4 +481,30 @@ arm "$ROOT/o2" 2
 expect "no wake" nowake "$ROOT/o2"
 cleanup
 
+echo "T35: a torn half glued after a good message: the message wakes AND the torn half is reported, once (#67)"
+new_env; emit id0 "Dana->ALL: backlog"
+arm "$ROOT/o1" 2
+printf '{"event":"message","id":"g67","time":1756155600,"title":"Dana->TestAgent: whole one","message":"b"}{"event":"message","id":"t67","title":"Dana->TestAgent: Ali\n' >> "$INBOX"
+arm "$ROOT/o2" 3
+assert_eq "the good half is delivered" "WAKE: 1 message (1 backlog, 0 new)" "$(summary "$ROOT/o2")"
+assert_contains "the good title is listed" "$ROOT/o2" 'Dana->TestAgent: whole one'
+assert_contains "the torn half is reported" "$ROOT/o2" 'UNREADABLE: 1 line in'
+assert_contains "the notice shows the torn half, not the good one" "$ROOT/o2" '^    \{"event":"message","id":"t67"'
+arm "$ROOT/o3" 2
+expect "neither half wakes again" nowake "$ROOT/o3"
+cleanup
+
+echo "T36: a line torn mid-emoji is reported and does not hide the messages after it (review of #67/#68)"
+# The raw bytes are an unfinished 4-byte character. macOS tr in a UTF-8 locale
+# quit there, so the scan saw nothing after it, on every later arm too.
+new_env; emit id0 "Dana->ALL: backlog"
+arm "$ROOT/o1" 2
+emit n1 "Dana->TestAgent: before"
+printf '{"event":"message","id":"n2","time":1756155600,"title":"Dana->TestAgent: look \360\237\n' >> "$INBOX"
+emit n3 "Dana->TestAgent: after"
+LC_ALL=en_US.UTF-8 arm "$ROOT/o2" 3
+assert_eq "both whole messages wake" "WAKE: 2 messages (2 backlog, 0 new)" "$(summary "$ROOT/o2")"
+assert_contains "the torn line is reported" "$ROOT/o2" 'UNREADABLE: 1 line in'
+cleanup
+
 finish

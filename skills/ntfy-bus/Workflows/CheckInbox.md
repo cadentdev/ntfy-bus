@@ -75,7 +75,7 @@ Note: `-R` with `inbox_objects` (from `lib/routing.sh`) reads the inbox one line
 
 ### Unreadable lines
 
-Count the lines in the same window that could not be read at all (issue #59). Such a line may be a message that never arrived whole: a torn write, or a title cut mid-emoji that jq rejects.
+Count the lines in the same window that hold text that could not be read (issue #59). Such a line may be a message that never arrived whole: a torn write, or a title cut mid-emoji that jq rejects.
 
 ```bash
 # Same lookup as Step 1 — this snippet may run in a fresh shell.
@@ -83,9 +83,11 @@ NTFY_STABLE="$HOME/.claude/skills/ntfy-bus"
 if [ -e "$NTFY_STABLE" ] || [ -L "$NTFY_STABLE" ]; then NTFY_SKILL_DIR="$NTFY_STABLE"; fi
 case "${NTFY_SKILL_DIR:-}" in /*) ;; *) unset NTFY_SKILL_DIR ;; esac
 . "${NTFY_SKILL_DIR:?must be the absolute path of the skill directory (see Finding the skill directory in SKILL.md)}/lib/routing.sh"
-tail -n 200 "$INBOX_JSONL" \
+tail -n 200 "$INBOX_JSONL" | bus_complete_lines \
   | jq -R -n "$BUS_ROUTING_DEFS"'[inputs | select(unreadable_line)] | length'
 ```
+
+Keep `bus_complete_lines` (same lib): it holds back a last line with no newline yet. That line may still be being written, and counting it would warn about a healthy message (issue #68). A line counts even when part of it was readable: a good message with a torn one glued after it is listed above and counted here (issue #67).
 
 If the count is above 0, say so under the messages in Step 4 (see there). This repeats on every check while the line is in the window. That is fine: CheckInbox only runs when asked.
 

@@ -10,6 +10,44 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.7] — 2026-12-01
+
+Two gaps left by the unreadable-line report (0.3.5) are closed.
+
+### Fixed
+- **A torn message glued after a good one is now reported** (#67). A line
+  like `{good message}{"id":"abc","title":"Ali` used to count as readable,
+  because one message came out of it; the torn half vanished with no trace.
+  Now the good message is still delivered and the line is also reported as
+  unreadable, once: the session waker's `UNREADABLE:` notice shows the start
+  of the torn half, and CheckInbox counts the line. `lib/routing.sh` gains
+  `line_leftovers` (the text on a line that did not parse);
+  `unreadable_line` is true whenever it finds any.
+- **CheckInbox no longer counts a line that is still being written** (#68).
+  Its count read the last line even with no newline yet, so a check that ran
+  mid-append could print a false `⚠ 1 unreadable line(s)`. It now holds that
+  line back, the same rule the session waker uses. The rule lives in one
+  place, `bus_complete_lines` in `lib/routing.sh`, and the waker calls it
+  too.
+
+- **A line torn mid-character no longer blinds the scan** (found in review).
+  On macOS, the `tr` that strips NULs quit with "Illegal byte sequence" at
+  the first invalid UTF-8 byte (a title cut mid-emoji), so the session waker
+  saw nothing after that line, on every arm, until it left the scan window:
+  no wake for later messages and no `UNREADABLE:` notice. `tr` now runs in
+  the C locale and passes the bytes through.
+
+### Known limits
+- Two healthy messages glued on one line are still split wrongly when a
+  body contains `}{` (say `{{a}}{{b}}`): the first is lost. Before, that
+  loss was silent; now the line is reported as unreadable. The splitter
+  itself is not fixed here.
+
+### Upgrade note
+- A `{good}{torn` line already sitting in a waker's scan window is reported
+  once on the first re-arm after upgrading. That is the fix working, not new
+  damage.
+
 ## [0.3.6] — 2026-12-01
 
 "Armed" now says whether the waker can wake **you**.
