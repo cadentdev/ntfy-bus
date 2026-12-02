@@ -103,6 +103,13 @@ for sh in $SHELLS; do
   printf '%s\n' '{"event":"message","id":"e3","tit' >> "$INBOX"
   assert_eq "both torn lines counted" "2" "$(LC_ALL=en_US.UTF-8 count_in "$sh")"
   cleanup
+
+  echo "C8 ($sh): two glued messages, the first with }{ in its body: both listed, none counted (#72)"
+  new_env; mkdir -p "$ROOT/.claude/skills"; ln -s "$SKILL_ROOT" "$ROOT/.claude/skills/ntfy-bus"
+  printf '{"event":"message","id":"s1","time":1,"title":"Dana->TestAgent: template","message":"use {{a}}{{b}}"}{"event":"message","id":"s2","time":2,"title":"Dana->ALL: second","message":"b"}\n' >> "$INBOX"
+  assert_eq "both glued messages listed" "2" "$(run_in "$sh" | grep -c '"id"')"
+  assert_eq "no unreadable line" "0" "$(count_in "$sh")"
+  cleanup
 done
 
 
