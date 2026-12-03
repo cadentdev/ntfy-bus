@@ -10,6 +10,38 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.8] — 2026-12-01
+
+Glued messages are split where they really end.
+
+### Fixed
+- **Two good messages glued on one line no longer lose one when a body
+  contains `}{`** (#72). The splitter cut the line at every `}{`, including
+  inside a body such as `use {{a}}{{b}}` or `${x}{y}`. That message came out
+  in unparseable pieces and was lost; since 0.3.7 the line was at least
+  reported as unreadable, wrongly, as "never arrived whole". Now a glued
+  line is walked once, tracking strings and bracket depth, and cut where
+  each object really ends: both messages are delivered and the line is not
+  reported. On a damaged line the cuts are trusted only up to the damage;
+  from there the old rule runs, so nothing the old rule found is lost. Session waker, CheckInbox and the poller's
+  already-captured check all read through the same `inbox_objects`, so all
+  three are fixed. This closes the "Known limits" item of 0.3.7.
+
+### Changed
+- Glued messages with spaces, tabs or a CR between them (`{...} {...}`)
+  are now read. Before, such a line was reported as unreadable.
+- A good message with junk after it on the same line (`{...}garbage`) is
+  now delivered, and the line is still reported. Before, the message was
+  lost with the junk.
+- The `UNREADABLE:` notice may show a different stretch of a damaged glued
+  line than before, because the line is cut differently. It is still
+  reported once: the ledger key is the whole line.
+
+### Upgrade note
+- A line of this kind that 0.3.7 already reported stays reported (its
+  ledger key is unchanged); the message it lost is delivered on the first
+  re-arm if the line is still in the scan window.
+
 ## [0.3.7] — 2026-12-01
 
 Two gaps left by the unreadable-line report (0.3.5) are closed.

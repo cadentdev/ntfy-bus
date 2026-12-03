@@ -48,6 +48,28 @@
 # ("{...}{...}", what an append after a write with no trailing newline leaves)
 # are both recovered. Anything that is not an object is dropped.
 #
+# How a glued line is split (glued_parts, issue #72): "}{" also turns up
+# INSIDE a message body ("{{a}}{{b}}"), so cutting at every "}{" loses that
+# message. Instead the line is walked once, character by character, keeping
+# track of "inside a string" (with backslash escapes) and of bracket depth.
+# Each time the depth comes back to 0 one top-level value has ended: cut
+# there. On a line of whole objects every cut is a real boundary.
+# The cuts are trusted only up to the first piece that is not a whole
+# object. That piece is damage (a torn write, junk between objects), and an
+# open quote in it turns the rest of the line inside out: body text reads as
+# structure, so later cuts land in the wrong places. From that piece to the
+# end of the line the old rule takes over: cut at every "}{" and keep what
+# parses. So a damaged line gives at least what the old rule alone gave, and
+# anything that did not parse is leftover text, which gets the line
+# reported. The old rule can still lose a message whose body has "}{", but
+# only after real damage on the same line, and never in silence.
+# Cost: a whole line never gets here (it is one parse). A damaged line the
+# size of a message costs a fraction of a second; measured on jq 1.7.1, a
+# 200 KB line of 100,000 "{}" pieces with a torn tail takes about 5 s in
+# the waker's scan, and time grows in step with length.
+# cuts[.n] = ... and not cuts += [...]: the += form copies the array on
+# every cut and made that case take over a minute.
+#
 # msg_key is the ONE ledger key (lib/dedup.sh) for both wakers. A missing or
 # empty .id falls back to "time:title": two id-less messages with the same
 # second AND title are one message to the ledger. ntfy always sets .id, so
@@ -61,31 +83,52 @@ def normalize_pointer: gsub("➡️";"→") | gsub("➡";"→") | gsub("👉";"�
 def routing_header: ((.title // "") | split(":")[0] | normalize_pointer);
 def addressed_to($filters): (routing_header | test("→.*\\b(" + $filters + ")\\b"));
 def msg_sender: (routing_header | split("→")[0] | gsub("^\\s+|\\s+$";"") | ascii_downcase);
+def glued_parts:
+  explode as $c
+  | ($c | length) as $len
+  | (reduce $c[] as $ch ({i: 0, n: 0, d: 0, s: false, e: false, from: 0, cuts: []};
+      (if .s then
+         (if .e then .e = false
+          elif $ch == 92 then .e = true
+          elif $ch == 34 then .s = false
+          else . end)
+       elif $ch == 34 then .s = true
+       elif $ch == 123 or $ch == 91 then .d += 1
+       elif ($ch == 125 or $ch == 93) and .d > 0 then
+         .d -= 1
+         | if .d == 0 then .cuts[.n] = [.from, .i + 1] | .n += 1 | .from = .i + 1 else . end
+       else . end)
+      | .i += 1)) as $st
+  | ($st.cuts + (if $st.from < $len then [[$st.from, $len]] else [] end)) as $segs
+  | ($segs | length) as $m
+  | def seg($k): $c[$segs[$k][0]:$segs[$k][1]] | implode;
+    (first(range(0; $m) as $k
+           | seg($k)
+           | select(test("\\S") and (([fromjson? | select(type == "object")] | length) == 0))
+           | $k) // $m) as $bad
+  | (range(0; $bad) as $k | seg($k) | select(test("\\S")) | {ok: true, text: .}),
+    (if $bad < $m then
+       ($c[$segs[$bad][0]:] | implode) as $rest
+       | ($rest | split("}{")) as $p
+       | ($p | length) as $n
+       | if $n < 2 then {ok: false, text: $rest}
+         else range(0; $n) as $i
+           | ((if $i > 0 then "{" else "" end) + $p[$i] + (if $i < $n - 1 then "}" else "" end)) as $t
+           | {ok: (([$t | fromjson?] | length) > 0), text: $t}
+         end
+     else empty end);
 def inbox_objects:
   . as $l
   | [$l | fromjson?] as $whole
   | (if ($whole | length) > 0 then $whole[]
-     else ($l | split("}{")) as $p
-       | ($p | length) as $n
-       | if $n < 2 then empty
-         else range(0; $n) as $i
-           | ((if $i > 0 then "{" else "" end) + $p[$i] + (if $i < $n - 1 then "}" else "" end))
-           | fromjson?
-         end
+     else $l | glued_parts | select(.ok) | .text | fromjson
      end)
   | select(type == "object");
 def line_leftovers:
   . as $l
   | if ($l | test("\\S") | not) then empty
     elif ([$l | fromjson?] | length) > 0 then empty
-    else ($l | split("}{")) as $p
-      | ($p | length) as $n
-      | if $n < 2 then $l
-        else range(0; $n) as $i
-          | ((if $i > 0 then "{" else "" end) + $p[$i] + (if $i < $n - 1 then "}" else "" end)) as $piece
-          | select(([$piece | fromjson?] | length) == 0)
-          | $piece
-        end
+    else $l | glued_parts | select(.ok | not) | .text
     end;
 def unreadable_line: ([line_leftovers] | length) > 0;
 def msg_key:

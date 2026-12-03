@@ -507,4 +507,16 @@ assert_eq "both whole messages wake" "WAKE: 2 messages (2 backlog, 0 new)" "$(su
 assert_contains "the torn line is reported" "$ROOT/o2" 'UNREADABLE: 1 line in'
 cleanup
 
+echo "T37: two whole messages glued on one line, the first with }{ in its body: both wake, nothing reported (#72)"
+new_env; emit id0 "Dana->ALL: backlog"
+arm "$ROOT/o1" 2
+printf '{"event":"message","id":"s1","time":1756155600,"title":"Dana->TestAgent: template","message":"use {{a}}{{b}}"}{"event":"message","id":"s2","time":1756155601,"title":"Dana->TestAgent: second","message":"b"}\n' >> "$INBOX"
+arm "$ROOT/o2" 3
+assert_eq "both messages wake" "WAKE: 2 messages (2 backlog, 0 new)" "$(summary "$ROOT/o2")"
+assert_contains "the first one is listed" "$ROOT/o2" 'Dana->TestAgent: template'
+assert_false "a healthy line is not called unreadable" unreadable_notice "$ROOT/o2"
+arm "$ROOT/o3" 2
+expect "neither wakes again" nowake "$ROOT/o3"
+cleanup
+
 finish

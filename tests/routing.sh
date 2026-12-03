@@ -92,6 +92,69 @@ assert_eq "a valid object containing }{ in a string is ONE object" '"x"' \
 assert_eq "glued onto a torn fragment: nothing invented" '"after"' \
   "$(objs '{"id":"t1","time":17{"id":"t2"}' '{"id":"after"}' | tr -d '\n')"
 
+echo "R26: glued messages whose BODY contains }{ are all recovered (#72)"
+G1='{"id":"h1","message":"use {{a}}{{b}}"}'
+G2='{"id":"h2","message":"plain"}'
+G3='{"id":"h3","message":"sh ${x}{y} and {\"k\":{}}{} too"}'
+assert_eq "first body has }{"            '"h1""h2"'     "$(objs "$G1$G2" | tr -d '\n')"
+assert_eq "second body has }{"           '"h2""h1"'     "$(objs "$G2$G1" | tr -d '\n')"
+assert_eq "both bodies have }{"          '"h1""h3"'     "$(objs "$G1$G3" | tr -d '\n')"
+assert_eq "three glued, all with }{"     '"h1""h3""h1"' "$(objs "$G1$G3$G1" | tr -d '\n')"
+assert_eq "such a line is not unreadable" "false" \
+  "$(printf '%s\n' "$G1$G2" | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line')"
+assert_eq "and leaves nothing over" "" \
+  "$(printf '%s\n' "$G1$G3$G1" | jq -R -r "$BUS_ROUTING_DEFS"' line_leftovers')"
+assert_eq "good with }{, then torn: good kept" '"h1"' \
+  "$(objs "$G1"'{"id":"t","title":"Ali' | tr -d '\n')"
+assert_eq "good with }{, then torn: torn half reported" '{"id":"t","title":"Ali' \
+  "$(printf '%s\n' "$G1"'{"id":"t","title":"Ali' | jq -R -r "$BUS_ROUTING_DEFS"' line_leftovers')"
+assert_eq "torn mid-string, then good with }{: reported" "true" \
+  "$(printf '%s\n' '{"id":"t","tit{"id":"q"}'"$G1" | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line')"
+# After a torn piece the old rule must still find what it always found: an
+# open quote flips the walk, and a lone } or ] in a later body would cut it.
+TORN='{"id":"t","message":"abc{"id":"p1","message":"plain"}'
+assert_eq "torn, then a body with a lone }: kept" '"k1"' \
+  "$(objs "$TORN"'{"id":"k1","message":"use x} now"}' | tr -d '\n')"
+assert_eq "torn, then a body with a lone ]: kept" '"k2"' \
+  "$(objs "$TORN"'{"id":"k2","message":"see a[1] ok"}' | tr -d '\n')"
+assert_eq "good with }{ BEFORE the torn piece is still exact" '"h1""k1"' \
+  "$(objs "$G1$TORN"'{"id":"k1","message":"use x} now"}' | tr -d '\n')"
+assert_eq "an array glued between messages gets the line reported" "true" \
+  "$(printf '%s\n' '{"id":"a"}[1,2]{"id":"b"}' | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line')"
+assert_eq "a good message with junk after it is kept" '"a"' "$(objs '{"id":"a"}garbage' | tr -d '\n')"
+assert_eq "and the junk is what gets reported" 'garbage' \
+  "$(printf '%s\n' '{"id":"a"}garbage' | jq -R -r "$BUS_ROUTING_DEFS"' line_leftovers')"
+assert_eq "exactly two objects come out of two glued messages: nothing invented" "2" \
+  "$(printf '%s\n' '{"id":"a","message":"}{}{}{}{"}{"id":"b"}' | jq -R -c "$BUS_ROUTING_DEFS"' inbox_objects' | wc -l | tr -d ' ')"
+assert_eq "whitespace between glued messages is fine" '"h1""h2"' "$(objs "$G1  $G2" | tr -d '\n')"
+assert_eq "an escaped quote before }{ does not end the string" '"e1""h2"' \
+  "$(objs '{"id":"e1","message":"say \"hi\"}{ and \\"}'"$G2" | tr -d '\n')"
+
+echo "R28: no limit on }{ in a glued body (#72)"
+B500=$(printf '}{%.0s' $(jot 500 2>/dev/null || seq 500))
+assert_eq "500 }{ in a body: both read, nothing else" '"a""b"' \
+  "$(printf '%s\n' '{"id":"a","message":"'"$B500"'"}{"id":"b"}' | jq -R -c "$BUS_ROUTING_DEFS"' inbox_objects | .id' | tr -d '\n')"
+
+echo "R27: a hostile line full of }{ cannot stall the scan (#72)"
+# 2000 "}{x" in a torn line. A search that tries start/end pairs takes
+# seconds here on every arm; the one-pass walk does not.
+HOSTILE='{"id":"x","message":"'"$(printf '}{x%.0s' $(jot 2000 2>/dev/null || seq 2000))"
+t0=$(date +%s)
+assert_eq "it is reported, not hung" "true" \
+  "$(printf '%s\n' "$HOSTILE" | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line')"
+assert_eq "objects scan finishes too" "" "$(objs "$HOSTILE" | tr -d '\n')"
+t1=$(date +%s)
+assert_true "both scans took under 5 s (took $((t1-t0)) s)" test $((t1-t0)) -lt 5
+# Thousands of small pieces on one damaged line (40 KB).
+MANY="$(printf '{}%.0s' $(jot 20000 2>/dev/null || seq 20000))"'{"id":"x","tit'
+t0=$(date +%s)
+assert_eq "20000 pieces and a torn tail: reported" "true" \
+  "$(printf '%s\n' "$MANY" | jq -R -r "$BUS_ROUTING_DEFS"' unreadable_line')"
+t1=$(date +%s)
+assert_true "in under 5 s (took $((t1-t0)) s)" test $((t1-t0)) -lt 5
+# The same body in a WHOLE message is one parse.
+assert_eq "a whole message with 2000 }{ is read" '"x"' "$(objs "$HOSTILE"'"}' | tr -d '\n')"
+
 echo "R22: msg_key — one line, one field, never the literal null for a missing id"
 assert_eq "string id is itself"        "abc"      "$(key_of '{"id":"abc","time":5,"title":"T"}')"
 assert_eq "missing id -> time:title"   "5:T"      "$(key_of '{"time":5,"title":"T"}')"
