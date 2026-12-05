@@ -158,4 +158,52 @@ assert_contains "second object-id message was not suppressed" "$WL" 'object two'
 assert_eq "plain id is unchanged as a key" "1" "$(grep -cxF -- 'plain' "$ROOT/.claude/ntfy-bus.seen-ids")"
 cleanup
 
+echo "W10: the daemon reports an unreadable line once, through the wake-log and notify hook (issue #69)"
+# The daemon used to hand each line to a bare jq: a torn line was skipped and
+# jq's error went only to the journal. It must now report it like the session
+# waker does (#59), keep the good half of a glued line (#67), and not report
+# the same line again when a restart replays the startup window.
+daemon_env
+WL="$ROOT/.claude/ntfy-bus.wake.log"
+NL_LOG="$ROOT/notify.log"
+cat > "$ROOT/notify.sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$1" >> "$NL_LOG"
+EOF
+chmod +x "$ROOT/notify.sh"
+jq --arg n "$ROOT/notify.sh" '.waker.notify_hook = $n' "$ROOT/.claude/ntfy-bus.config.json" > "$ROOT/c" \
+  && mv "$ROOT/c" "$ROOT/.claude/ntfy-bus.config.json"
+NTFY_HOME="$ROOT" bash "$DAEMON" > "$ROOT/d.out" 2>&1 & DP=$!
+sleep 2
+printf '{"event":"message","id":"t1","time":1,"title":"Dana->TestAgent: torn mid-wri\n' >> "$INBOX"
+printf '{"event":"message","id":"g1","time":2,"title":"Dana->TestAgent: glued good","message":"b"}{"event":"mess\n' >> "$INBOX"
+printf '{"event":"message","id":"a1","time":3,"title":"Dana->TestAgent: after","message":"b"}\n' >> "$INBOX"
+# A glued line whose first object has a non-string title: that object is
+# dropped, its neighbour still arrives, and no notice fires (all of it parses).
+printf '{"event":"message","id":"x1","title":5}{"event":"message","id":"z1","title":"Dana->TestAgent: beside bad title"}\n' >> "$INBOX"
+# A torn line holding an escape code: the notice must not pass it on raw.
+printf '{"event":"message","id":"e1","title":"Dana->TestAgent: esc\033[31mRED\n' >> "$INBOX"
+i=0; while [ $i -lt 10 ] && [ "$(cat "$WL" 2>/dev/null | wc -l | tr -d ' ')" != 6 ]; do sleep 1; i=$((i+1)); done
+sleep 1
+kill -TERM "$DP" 2>/dev/null; wait "$DP" 2>/dev/null
+assert_eq "three notices + three messages in the wake-log" "6" "$(wc -l < "$WL" 2>/dev/null | tr -d ' ')"
+assert_eq "three UNREADABLE notifies" "3" "$(grep -c '^UNREADABLE' "$NL_LOG" 2>/dev/null)"
+assert_contains "neighbour of a bad-title object delivered" "$WL" 'beside bad title'
+assert_eq "no raw escape byte reaches the notify hook" "0" "$(LC_ALL=C grep -c "$(printf '\033')" "$NL_LOG")"
+assert_contains "torn line notice shows its start" "$NL_LOG" 'torn mid-wri'
+assert_contains "glued line notice shows the torn half" "$NL_LOG" '{"event":"mess'
+assert_contains "good half of the glued line delivered" "$WL" 'glued good'
+assert_contains "message after the torn line delivered" "$WL" 'after'
+assert_eq "unreadable keys go in the seen ledger" "3" "$(grep -c '^unreadable:' "$ROOT/.claude/ntfy-bus.seen-ids")"
+# Restart: the startup tail replays every line; nothing is new. A fresh
+# message sent after the restart proves the replay really ran first.
+NTFY_HOME="$ROOT" bash "$DAEMON" > "$ROOT/d2.out" 2>&1 & DP=$!
+sleep 2
+printf '{"event":"message","id":"f1","time":9,"title":"Dana->TestAgent: fresh after restart","message":"b"}\n' >> "$INBOX"
+i=0; while [ $i -lt 10 ] && ! grep -q 'fresh after restart' "$WL"; do sleep 1; i=$((i+1)); done
+kill -TERM "$DP" 2>/dev/null; wait "$DP" 2>/dev/null
+assert_eq "restart re-reports nothing, delivers the fresh one (wake-log)" "7" "$(wc -l < "$WL" 2>/dev/null | tr -d ' ')"
+assert_eq "restart re-reports nothing, notifies the fresh one (notify)" "7" "$(wc -l < "$NL_LOG" 2>/dev/null | tr -d ' ')"
+cleanup
+
 finish
