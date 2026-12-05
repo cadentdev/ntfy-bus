@@ -1,7 +1,7 @@
 ---
 name: ntfy-bus
 description: Send and receive messages on a private ntfy bus shared across agents (LifeOS or vanilla Claude Code). Uses Title-based routing (SENDER→RECIPIENT) for deterministic multi-agent communication. Workflows cover checking the inbox, sending a message, watching for new traffic, and one-time setup of the per-host config file.
-when_to_use: bus, ntfy, agent-bus, fleet messaging, check inbox, send to Alice, send to Bob, broadcast to all agents, watch bus, relay message, agent-to-agent message
+when_to_use: bus, ntfy, agent-bus, fleet messaging, check inbox, send to another agent, message an agent, broadcast to all agents, watch bus, relay message, agent-to-agent message
 ---
 
 # ntfy-bus
@@ -11,7 +11,7 @@ Cross-agent messaging over a private ntfy server, with a locked Title-based rout
 ## USE WHEN
 
 - The user asks to check the bus, ntfy inbox, or the bus topic (default `agent-bus`)
-- The user asks to send a message to another agent (Alice, Bob, ALL)
+- The user asks to send a message to another agent (by its name, or ALL)
 - The user asks to relay or forward a bus message
 - The user asks to watch for new bus traffic
 - The user is setting up the bus on a new host
