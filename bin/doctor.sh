@@ -33,6 +33,18 @@ fi
 # 2. repo clean and current
 dirty=$(git -C "$REPO" status --porcelain 2>/dev/null)
 [ -z "$dirty" ] && ok "repo clean" || bad "repo has uncommitted changes"
+# The clone the skill path links to IS production: every identity on the host
+# runs whatever it has checked out (issue #61 — unmerged branches went live for
+# seven agents). Develop in a worktree beside it; change this clone via git only.
+main_branch=$(git -C "$REPO" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
+main_branch=${main_branch#origin/}; main_branch=${main_branch:-main}
+branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)
+case "$branch" in
+  "$main_branch") ok "repo on $main_branch" ;;
+  "")             bad "cannot read the repo's checked-out branch" ;;
+  HEAD)           bad "repo is on a detached HEAD, not $main_branch — the installed skill runs that commit for every agent on this host; develop in a worktree (git worktree add)" ;;
+  *)              bad "repo is on branch $branch, not $main_branch — the installed skill runs that branch for every agent on this host; switch back and develop in a worktree (git worktree add)" ;;
+esac
 git -C "$REPO" fetch --quiet 2>/dev/null
 if git -C "$REPO" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
   # BSD `wc -l` PADS its output ("       0"), so a string compare against "0" is
