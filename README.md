@@ -62,6 +62,8 @@ ln -s ~/Repos/cadentdev/ntfy-bus/skills/ntfy-bus ~/.claude/skills/ntfy-bus
 
 Updates: `git -C ~/.claude/skills/ntfy-bus pull` (git resolves the symlink to the clone).
 
+**The linked clone is production.** Every agent on the host runs whatever that clone has checked out — wakers, the arm hook, the poller, CheckInbox — so a feature branch there goes live for all of them with no merge and no release. Keep it on `main`, change it only through git (`git checkout` replaces files under scripts that may be running), and develop in a worktree beside it: `git worktree add ../ntfy-bus-dev <branch>`. The tests are hermetic and run from the worktree. `bin/doctor.sh` reports DRIFT when the clone is off `main`.
+
 ### Plugin install (any harness that supports Claude Code plugins)
 
 The repo is a valid Claude Code plugin with its own marketplace manifest:

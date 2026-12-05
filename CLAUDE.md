@@ -12,6 +12,10 @@ incidents, but must land canonical promptly. Hosts carry only untracked
 per-host state: `ntfy-bus.config.json`, inbox JSONL, wake-log/seen-ids,
 installed systemd unit copies, notify hooks.
 
+The clone a host's `~/.claude/skills/ntfy-bus` links to is production for
+every agent on that host: keep it on `main` and develop in a worktree beside
+it (`git worktree add ../ntfy-bus-dev <branch>`). `bin/doctor.sh` flags it.
+
 ## Portability floor
 
 - `lib/`, `daemons/`, `statusline/`, Workflows: **bash + jq only**. POSIX/zsh-safe

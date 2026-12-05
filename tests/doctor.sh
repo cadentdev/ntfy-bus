@@ -147,4 +147,35 @@ case "$out" in
 esac
 cleanup
 
+# The linked clone is production for every agent on the host; a checked-out
+# branch other than main is live unmerged code. Run a COPY in a scratch git
+# repo so the branch under test is not this checkout's.
+echo "D9: repo off main is DRIFT, naming the branch (issue #61)"
+new_env
+mkdir -p "$ROOT/clone"
+cp -R "$TESTS_DIR/../bin" "$TESTS_DIR/../skills" "$ROOT/clone/"
+git -C "$ROOT/clone" init -q
+git -C "$ROOT/clone" symbolic-ref HEAD refs/heads/main
+git -C "$ROOT/clone" add -A
+git -C "$ROOT/clone" -c user.email=t@t -c user.name=t commit -qm x
+doc_clone() { ( cd "$ROOT"; HOME="$ROOT" NTFY_HOME="$ROOT" bash "$ROOT/clone/bin/doctor.sh" 2>&1 ); }
+out=$(doc_clone)
+case "$out" in
+  *"ok    repo on main"*) pass "clone on main is ok" ;;
+  *) fail "clone on main is ok (got: '$out')" ;;
+esac
+git -C "$ROOT/clone" checkout -q -b feature/wip
+out=$(doc_clone)
+case "$out" in
+  *"DRIFT repo is on branch feature/wip, not main"*) pass "feature branch flagged by name" ;;
+  *) fail "feature branch flagged by name (got: '$out')" ;;
+esac
+git -C "$ROOT/clone" checkout -q --detach
+out=$(doc_clone)
+case "$out" in
+  *"DRIFT repo is on a detached HEAD"*) pass "detached HEAD flagged" ;;
+  *) fail "detached HEAD flagged (got: '$out')" ;;
+esac
+cleanup
+
 finish
