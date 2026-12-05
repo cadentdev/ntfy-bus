@@ -154,21 +154,43 @@ while [ ! -f "$INBOX" ]; do sleep 5; done
 # It is always ONE line: an empty-string id used to key every such message as
 # "" (first notified, the rest suppressed), and a non-string id printed over
 # several lines, which grep -F then matched as alternatives (issue #52).
+#
+# Each line goes to jq -R (as a string) so a line that does not parse costs
+# only itself, and inbox_objects (lib/routing.sh) recovers every message on a
+# glued line. An unreadable line (unreadable_line, issue #69) may be a lost
+# message: it cannot be routed, so it is reported whoever it was for, as
+# "UNREADABLE inbox line: <start of the part that did not parse>", through the
+# same wake-log + notify path. Its ledger key is "unreadable:<cksum of the
+# line>" (the session waker's key style), so a restart replaying the startup
+# window does not report it again. "{good}{torn" gives both (issue #67).
+# The notice folds every control character to a space, so the notify hook
+# never gets a raw escape code. Each object is routed inside its own try: one
+# odd object (a non-string title, say) is dropped alone, as it was before
+# -R, and does not take the other messages on its line down with it.
 tail -n "$STARTUP_TAIL" -F "$INBOX" | while IFS= read -r line; do
   TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)   # portable; BSD date has no -I
-  M=$(printf '%s' "$line" | jq -c --arg f "$FILTERS" --arg self "$SELF" \
-        --arg noise "$NOISE" --arg ts "$TS" "$BUS_ROUTING_DEFS"'
-        select(.event=="message") | select(.title!=null)
-        | select(addressed_to($f))
-        | msg_sender as $s | select($s!=$self) | select(($s|test($noise))|not)
-        | {ts: $ts, title: .title,
-           id: msg_key}')
-  [ -n "$M" ] || continue
-  ID=$(printf '%s' "$M" | jq -r .id)
-  bus_seen "$ID" "$SEEN" && continue          # already woke on this message — replay guard
-  bus_mark_seen "$ID" "$SEEN" "$SEEN_CAP" "$SEEN_KEEP"
-  printf '%s\n' "$M" >> "$WAKELOG"
-  bus_cap_trim "$WAKELOG" "$WAKELOG_CAP" "$WAKELOG_KEEP"
-  [ -x "$NOTIFY" ] && "$NOTIFY" "$(printf '%s' "$M" | jq -r .title)" 2>/dev/null || true
+  BADKEY="unreadable:$(printf '%s' "$line" | cksum | tr ' ' ':')"
+  OUT=$(printf '%s' "$line" | jq -R -c --arg f "$FILTERS" --arg self "$SELF" \
+        --arg noise "$NOISE" --arg ts "$TS" --arg bad "$BADKEY" "$BUS_ROUTING_DEFS"'
+        (if unreadable_line
+         then {ts: $ts, id: $bad,
+               title: ("UNREADABLE inbox line: " + ([line_leftovers][0] | .[0:120] | gsub("[[:cntrl:]]"; " ")))}
+         else empty end),
+        (inbox_objects
+        | try (select(.event=="message") | select(.title!=null)
+          | select(addressed_to($f))
+          | msg_sender as $s | select($s!=$self) | select(($s|test($noise))|not)
+          | {ts: $ts, title: .title,
+             id: msg_key})
+          catch empty)')
+  [ -n "$OUT" ] || continue
+  printf '%s\n' "$OUT" | while IFS= read -r M; do
+    ID=$(printf '%s' "$M" | jq -r .id)
+    bus_seen "$ID" "$SEEN" && continue        # already woke on this message — replay guard
+    bus_mark_seen "$ID" "$SEEN" "$SEEN_CAP" "$SEEN_KEEP"
+    printf '%s\n' "$M" >> "$WAKELOG"
+    bus_cap_trim "$WAKELOG" "$WAKELOG_CAP" "$WAKELOG_KEEP"
+    [ -x "$NOTIFY" ] && "$NOTIFY" "$(printf '%s' "$M" | jq -r .title)" 2>/dev/null || true
+  done
 done &
 wait $!

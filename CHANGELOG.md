@@ -10,6 +10,33 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.9] — 2026-12-05
+
+The durable daemon reports unreadable inbox lines too.
+
+### Fixed
+- **The durable daemon (`bus-waker-daemon.sh`) no longer skips an unreadable
+  inbox line in silence** (#69). It handed each line to a bare `jq`: a torn
+  line was dropped and the error went only to the daemon's journal. Now it
+  reads lines the way the session waker does (#59, #67): each line is read
+  through `inbox_objects`, so the good half of a glued line is still
+  delivered, and a line that does not parse is reported once, whoever it was
+  for, as `UNREADABLE inbox line: <start of the bad part>`, through the
+  normal wake-log and notify hook. Its seen-ledger key is
+  `unreadable:<cksum of the line>`, so a restart that replays the startup
+  window does not report it again.
+- **One odd object on a glued line no longer costs the daemon the message
+  beside it** (#69 review). Each object is now routed on its own, so an
+  object with, say, a non-string title is dropped alone.
+- **The daemon's unreadable-line notice folds every control character**, so
+  a torn line holding an escape code never reaches the notify hook raw.
+
+### Known limits
+- Under macOS `/bin/bash` 3.2 the daemon's `read` still stops at a NUL byte,
+  so a line holding one is cut short (reported as unreadable, or skipped if
+  it starts with NUL). The session waker strips NULs; the daemon does not
+  yet. This was true before 0.3.9 too.
+
 ## [0.3.8] — 2026-12-01
 
 Glued messages are split where they really end.
