@@ -94,6 +94,28 @@ else
   bad "cannot determine host class — resolver lib missing or stale at $REPO/skills/ntfy-bus/lib/resolve-config.sh"
 fi
 
+# 3c. one bus (issue #48). The topic is a bus-wide contract, and a host on the
+# wrong one is invisible everywhere else: send returns an id, the poller runs
+# clean, a self-sent smoke test round-trips. Two configs on one host naming
+# different buses is nearly always a typo, so compare every config the fleet
+# lib can see from here (host-global, this repo, its sibling clones). A warn,
+# not DRIFT: a host may legitimately sit on two buses, but it should be said.
+if . "$REPO/skills/ntfy-bus/lib/fleet.sh" 2>/dev/null && type ntfy_fleet_scan >/dev/null 2>&1; then
+  fleet_scan=$(ntfy_fleet_scan "$(git rev-parse --show-toplevel 2>/dev/null)")
+  if [ -n "$fleet_scan" ]; then
+    n_cfg=$(printf '%s\n' "$fleet_scan" | wc -l | tr -d ' ')
+    n_bus=$(printf '%s\n' "$fleet_scan" | cut -f1,2 | sort -u | wc -l | tr -d ' ')
+    if [ "$n_bus" = "1" ]; then
+      ok "one bus across $n_cfg config(s): $(printf '%s\n' "$fleet_scan" | head -n 1 | cut -f1,2 | tr '\t' ' ')"
+    else
+      note "configs on this host name $n_bus DIFFERENT buses — one of these identities is probably deaf (endpoint, topic, file):
+$(printf '%s\n' "$fleet_scan" | sed 's/^/        /')"
+    fi
+  fi
+else
+  bad "cannot load the fleet lib at $REPO/skills/ntfy-bus/lib/fleet.sh — the clone is stale or corrupted"
+fi
+
 # 4. shadow scan: known bus-component basenames living outside repo-owned homes.
 # Allowlist of legitimately host-local files; everything else matching is drift.
 # ~/.local/bin is scanned WITH -L: both symlinked ENTRIES (a stow-managed shadow

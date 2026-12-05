@@ -178,4 +178,24 @@ case "$out" in
 esac
 cleanup
 
+# Issue #48: a host on the wrong topic is green everywhere else, so doctor
+# compares every config the fleet lib sees from the cwd repo.
+echo "D10: configs naming different buses get a warning; one bus is ok"
+new_env
+mkdir -p "$ROOT/src/here" "$ROOT/src/other/.claude"
+git -C "$ROOT/src/here" init -q
+out=$(run_doctor "$ROOT/src/here")
+case "$out" in
+  *"ok    one bus across 1 config(s): http://127.0.0.1:9/unused test-bus"*) pass "single bus reported ok" ;;
+  *) fail "single bus reported ok (got: '$out')" ;;
+esac
+jq -n '{agent_id: "Oth", endpoint: "http://127.0.0.1:9/unused", topic: "agent-bus"}' \
+  > "$ROOT/src/other/.claude/ntfy-bus.config.json"
+out=$(run_doctor "$ROOT/src/here")
+case "$out" in
+  *"warn  configs on this host name 2 DIFFERENT buses"*"agent-bus"*) pass "disagreement warned, naming the other bus" ;;
+  *) fail "disagreement warned, naming the other bus (got: '$out')" ;;
+esac
+cleanup
+
 finish

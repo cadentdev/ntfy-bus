@@ -37,6 +37,8 @@ STEP6=$(block_after '^## Step 6:')
 STEP6B=$(block_n_after '^\*\*6b\. ' 2)
 [ -n "$STEP0" ] && [ -n "$STEP5" ] && [ -n "$STEP6" ] \
   || { echo "setup-doc: could not extract the Step 0/5/6 snippets from $DOC" >&2; exit 1; }
+STEP2=$(block_after '^## Step 2:')
+case "$STEP2" in *ntfy_fleet_settings*) ;; *) echo "setup-doc: could not extract the Step 2 snippet from $DOC" >&2; exit 1 ;; esac
 STEP8=$(block_after '^## Step 8:')
 case "$STEP8" in *doctor.sh*) ;; *) echo "setup-doc: could not extract the Step 8 snippet from $DOC" >&2; exit 1 ;; esac
 case "$STEP6B" in *HOOK_CMD*settings.json*) ;; *) echo "setup-doc: could not extract the Step 6b wiring snippet from $DOC" >&2; exit 1 ;; esac
@@ -191,6 +193,30 @@ for sh in $SHELLS; do
   ln -s ../../clone/skills/ntfy-bus "$ROOT/.claude/skills/ntfy-bus"
   out=$( cd "$ROOT/work/sub" && env HOME="$ROOT" "$sh" -c "$STEP8" 2>&1 )
   assert_eq "relative symlink: the clone's doctor ran" "CLONE-DOCTOR" "$out"
+  cleanup
+done
+
+# Issue #48: Step 2 reads the fleet instead of asking, and never picks a side.
+for sh in $SHELLS; do
+  echo "S10 ($sh): Step 2 finds the fleet on disk, names the file, stops on disagreement"
+  doc_env
+  out=$(run_in "$sh" "$STEP2")
+  case "$out" in
+    "found: endpoint http://127.0.0.1:9/unused  topic test-bus  (from $ROOT/.claude/ntfy-bus.config.json)") pass "found, with its source" ;;
+    *) fail "found, with its source (got: '$out')" ;;
+  esac
+  mkdir -p "$ROOT/src/here" "$ROOT/src/other/.claude"
+  git -C "$ROOT/src/here" init -q
+  echo '{"endpoint":"http://127.0.0.1:9/unused","topic":"agent-bus"}' > "$ROOT/src/other/.claude/ntfy-bus.config.json"
+  out=$(run_in "$sh" "$STEP2" CLAUDE_PROJECT_DIR="$ROOT/src/here")
+  case "$out" in *"DISAGREE"*"STOP"*) pass "disagreement stops" ;; *) fail "disagreement stops (got: '$out')" ;; esac
+  rm -f "$ROOT/.claude/ntfy-bus.config.json" "$ROOT/src/other/.claude/ntfy-bus.config.json"
+  out=$(run_in "$sh" "$STEP2")
+  case "$out" in "none found"*) pass "nothing found is said plainly" ;; *) fail "nothing found is said plainly (got: '$out')" ;; esac
+  cleanup
+  new_env
+  out=$(run_in "$sh" "$STEP2")
+  case "$out" in *"CANNOT look"*) pass "no lib says STOP" ;; *) fail "no lib says STOP (got: '$out')" ;; esac
   cleanup
 done
 
