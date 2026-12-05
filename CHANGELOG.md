@@ -10,6 +10,38 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.11] — 2026-12-05
+
+Onboarding reads the bus it joins instead of asking for it, and a host-locked
+host can now be onboarded with one command.
+
+### Fixed
+- **Setup no longer suggests `agent-bus` as the topic** (#48). The topic is a
+  bus-wide contract, and a host on the wrong one stays green everywhere while
+  hearing nothing. Setup Step 2 now reads the endpoint and topic from configs
+  already on the host, names the file they came from, and stops if two
+  configs disagree. Only a genuinely new fleet chooses a topic, with no
+  suggested default. The example configs say `your-fleet-topic`.
+
+### Added
+- **`lib/fleet.sh`**, the one place that finds the fleet settings on a host:
+  the host-global config, the named repo's config, and its sibling clones'.
+  Setup, `bin/onboard.sh` and `bin/doctor.sh` all ask it (#47, #48).
+- **`bin/onboard.sh --host <AgentName>`** for host-locked hosts (#47). It
+  writes the host-global config (`per_repo_identity_allowed: false`) from the
+  fleet settings already on the host, then wires the hook, installs the
+  poller and lists the human steps, as the per-repo mode does. It refuses
+  when the host's configs disagree, and takes `--endpoint`/`--topic` only
+  when nothing on the host names a bus yet. A repo-local request on a locked
+  host still refuses, and now points at `--host`.
+- **Doctor warns when configs on the host name different buses** (#48), and
+  reports the one bus when they agree.
+
+### Changed
+- Per-repo `bin/onboard.sh` refuses when a sibling clone names a different
+  bus than the host-global config, rather than copying one side of the
+  disagreement into a new identity.
+
 ## [0.3.10] — 2026-12-05
 
 The durable daemon no longer loses a message to a NUL byte on macOS.

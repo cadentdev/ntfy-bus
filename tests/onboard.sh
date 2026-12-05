@@ -231,4 +231,104 @@ case "$out" in
 esac
 cleanup
 
+# --- --host mode (issue #47) and fleet discovery (issue #48) -----------------
+# A locked host with no config yet: onboard_env minus the host-global config,
+# plus the LifeOS marker. Fleet settings live in a sibling clone's config.
+host_env() {
+  onboard_env
+  rm -f "$ROOT/.claude/ntfy-bus.config.json"
+  mkdir -p "$ROOT/.claude/LIFEOS" "$ROOT/src/sibling/.claude"
+  git -C "$ROOT" init -q "$ROOT/src/here" 2>/dev/null || { mkdir -p "$ROOT/src/here"; git -C "$ROOT/src/here" init -q; }
+  jq -n '{agent_id: "Sib", endpoint: "https://ntfy.example.net", topic: "fleet-topic",
+          auth_env: {username: "U_NAME", password: "U_PASS"}}' > "$ROOT/src/sibling/.claude/ntfy-bus.config.json"
+}
+
+echo "O14: --host on a locked host with no config writes the host config from a sibling's fleet"
+host_env
+rc=0; out=$(run_onboard --host HostAgent "$ROOT/src/here") || rc=$?
+hg="$ROOT/.claude/ntfy-bus.config.json"
+assert_eq "--host exits 0" "0" "$rc"
+assert_eq "identity written" "HostAgent" "$(jq -r .agent_id "$hg" 2>/dev/null)"
+assert_eq "topic recovered, not invented" "fleet-topic" "$(jq -r .topic "$hg" 2>/dev/null)"
+assert_eq "auth env names recovered" "U_NAME" "$(jq -r .auth_env.username "$hg" 2>/dev/null)"
+assert_eq "host stays locked" "false" "$(jq -r .per_repo_identity_allowed "$hg" 2>/dev/null)"
+assert_eq "waker state paths written" "~/.claude/ntfy-bus.seen-ids" "$(jq -r .waker.seen_ids "$hg" 2>/dev/null)"
+assert_eq "config is private" "600" "$(stat -c %a "$hg" 2>/dev/null || stat -f %Lp "$hg")"
+case "$out" in
+  *"sibling/.claude/ntfy-bus.config.json"*) pass "names the file the fleet came from" ;;
+  *) fail "names the file the fleet came from (got: '$out')" ;;
+esac
+[ ! -e "$ROOT/src/here/.claude" ] && pass "no repo-local identity born" || fail "no repo-local identity born"
+assert_contains "hook wired" "$ROOT/.claude/settings.json" "BridgeBodyGuard"
+case "$out" in
+  *"still need a human"*"any Claude session on this host"*) pass "human steps printed, waker not tied to a repo" ;;
+  *) fail "human steps printed, waker not tied to a repo (got: '$out')" ;;
+esac
+echo "O15: --host re-run is idempotent"
+rc=0; out=$(run_onboard --host HostAgent "$ROOT/src/here") || rc=$?
+assert_eq "re-run exits 0" "0" "$rc"
+case "$out" in *"skip  host-global identity config"*) pass "config skipped" ;; *) fail "config skipped (got: '$out')" ;; esac
+echo "O16: --host with a DIFFERENT name refuses, naming the existing identity"
+rc=0; out=$(run_onboard --host Other) || rc=$?
+assert_eq "mismatch exits 1" "1" "$rc"
+case "$out" in *"HostAgent"*) pass "existing identity named" ;; *) fail "existing identity named (got: '$out')" ;; esac
+echo "O17: the repo-local request on the same locked host still refuses, pointing at --host"
+rc=0; out=$(run_onboard NewAgent "$ROOT/src/here") || rc=$?
+assert_eq "repo-local refusal exits 1" "1" "$rc"
+case "$out" in *"host-locked"*"--host"*) pass "refusal points at --host" ;; *) fail "refusal points at --host (got: '$out')" ;; esac
+cleanup
+
+echo "O18: --host with nothing to recover refuses and names what is missing"
+host_env
+rm -rf "$ROOT/src/sibling"
+rc=0; out=$( ( cd "$ROOT"; HOME="$ROOT" NTFY_HOME="$ROOT" bash "$ONBOARD" --host HostAgent 2>&1 ) ) || rc=$?
+assert_eq "no-fleet exits 1" "1" "$rc"
+case "$out" in *"no fleet settings found"*"--topic"*) pass "refusal names the missing fleet and the new-fleet flags" ;; *) fail "refusal names the missing fleet (got: '$out')" ;; esac
+[ ! -f "$ROOT/.claude/ntfy-bus.config.json" ] && pass "no config written" || fail "no config written"
+echo "O19: ...and a genuinely new fleet is accepted through the flags"
+rc=0; out=$( ( cd "$ROOT"; HOME="$ROOT" NTFY_HOME="$ROOT" bash "$ONBOARD" --host HostAgent --endpoint https://ntfy.example.org/ --topic new-fleet 2>&1 ) ) || rc=$?
+assert_eq "new-fleet exits 0" "0" "$rc"
+assert_eq "topic from the flag" "new-fleet" "$(jq -r .topic "$ROOT/.claude/ntfy-bus.config.json" 2>/dev/null)"
+assert_eq "endpoint slash dropped" "https://ntfy.example.org" "$(jq -r .endpoint "$ROOT/.claude/ntfy-bus.config.json" 2>/dev/null)"
+cleanup
+
+echo "O20: --host flags that contradict the fleet on disk refuse (the #48 typo)"
+host_env
+rc=0; out=$(run_onboard --host HostAgent "$ROOT/src/here" --endpoint https://ntfy.example.net --topic agent-bus) || rc=$?
+assert_eq "contradiction exits 1" "1" "$rc"
+case "$out" in *"fleet-topic"*"sibling"*) pass "refusal names the fleet and its file" ;; *) fail "refusal names the fleet and its file (got: '$out')" ;; esac
+[ ! -f "$ROOT/.claude/ntfy-bus.config.json" ] && pass "no config written" || fail "no config written"
+cleanup
+
+echo "O21: --host refuses when configs on the host disagree"
+host_env
+mkdir -p "$ROOT/src/other/.claude"
+jq -n '{agent_id: "Oth", endpoint: "https://ntfy.example.net", topic: "agent-bus"}' > "$ROOT/src/other/.claude/ntfy-bus.config.json"
+rc=0; out=$(run_onboard --host HostAgent "$ROOT/src/here") || rc=$?
+assert_eq "disagreement exits 1" "1" "$rc"
+case "$out" in *"disagree"*"agent-bus"*) pass "both buses listed" ;; *"disagree"*) pass "both buses listed" ;; *) fail "both buses listed (got: '$out')" ;; esac
+cleanup
+
+echo "O22: --host on an opted-in host refuses (its host identity is daemon-only)"
+onboard_env
+rc=0; out=$(run_onboard --host TestAgent) || rc=$?
+assert_eq "opted-in --host exits 1" "1" "$rc"
+case "$out" in *"opted into per-repo"*) pass "refusal names the opt-in" ;; *) fail "refusal names the opt-in (got: '$out')" ;; esac
+cleanup
+
+echo "O23: --endpoint/--topic without --host refuse"
+onboard_env
+rc=0; out=$(run_onboard NewAgent "$ROOT/repo" --topic x) || rc=$?
+assert_eq "repo-mode flags exit 1" "1" "$rc"
+cleanup
+
+echo "O24: per-repo onboarding refuses when a sibling clone names a different bus"
+onboard_env
+mkdir -p "$ROOT/other/.claude"
+jq -n '{agent_id: "Oth", endpoint: "http://127.0.0.1:9/unused", topic: "agent-bus"}' > "$ROOT/other/.claude/ntfy-bus.config.json"
+rc=0; out=$(run_onboard NewAgent "$ROOT/repo") || rc=$?
+assert_eq "disagreement exits 1" "1" "$rc"
+[ ! -f "$ROOT/repo/.claude/ntfy-bus.config.json" ] && pass "no repo identity written" || fail "no repo identity written"
+cleanup
+
 finish

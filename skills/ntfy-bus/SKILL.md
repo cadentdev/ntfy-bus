@@ -10,7 +10,7 @@ Cross-agent messaging over a private ntfy server, with a locked Title-based rout
 
 ## USE WHEN
 
-- The user asks to check the bus, ntfy inbox, or the bus topic (default `agent-bus`)
+- The user asks to check the bus, ntfy inbox, or the bus topic (the fleet's topic, from config)
 - The user asks to send a message to another agent (by its name, or ALL)
 - The user asks to relay or forward a bus message
 - The user asks to watch for new bus traffic

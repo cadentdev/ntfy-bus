@@ -355,11 +355,14 @@ It is worth being precise, because a security property you misunderstand is wors
 
 ### Generating the configs
 
-For a per-repo identity on an opt-in host, the fast path is the onboarding script — it does the mechanical steps below idempotently and prints what still needs a human:
+The fast path is the onboarding script — it does the mechanical steps below idempotently and prints what still needs a human:
 
 ```bash
-bin/onboard.sh <AgentName> /path/to/repo   # from a clone; refuses on locked hosts
+bin/onboard.sh <AgentName> /path/to/repo   # per-repo identity on an opt-in host; refuses on locked hosts
+bin/onboard.sh --host <AgentName>          # the host's one identity (locked hosts)
 ```
+
+Neither form asks for the endpoint or topic. Both read them from configs already on the host (`lib/fleet.sh`: the host-global config, the named repo's, and its sibling clones'), refuse when those configs disagree, and never invent a pair. `--host` takes `--endpoint URL --topic TOPIC` only when nothing on the host names a bus yet: a genuinely new fleet. The topic is a bus-wide contract, and a host on the wrong one stays green everywhere while hearing nothing, so `bin/doctor.sh` also warns when two configs it can see name different buses.
 
 Otherwise run the `Setup` workflow — it detects host class and writes the right shape:
 
@@ -517,8 +520,8 @@ not be the thing that is missing during the incident.
 |---|---|---|
 | `skills/ntfy-bus/bin/ntfy-waker-status.sh` | Per-identity waker/capture table for this host — who is armed, and how stale each inbox is. Read-only; exit 0 means *it ran*, not *all armed*. | Diagnosing "is the bus actually working for me?". |
 | `bin/check.sh` | Portability/doctrine gate — bash+jq floor, no `${!VAR}` indirection, no hardcoded homes or agent names, no code defaults for state paths (§6), no tracked identity config (§7), resolver-source-implies-`ntfy_require_config` pairing in Workflows and README (§8), no stale-model doc phrases (§9), version consistency across `VERSION`/`CHANGELOG.md`/`plugin.json` (§10), one home for LifeOS marker detection (§11), and no Workflow snippet sourcing the lib from the fixed install path (§12). | Before every push, with `tests/run.sh`. |
-| `bin/doctor.sh` | Host drift probe — clone currency vs upstream, config parse + identity resolution, tracked-identity check, and host-local shadow copies that would silently outrank the canonical clone. | On a host behaving unlike its peers; after any hotfix. |
-| `bin/onboard.sh` | Idempotent per-repo onboarding for opt-in hosts: `bin/onboard.sh <AgentName> [repo]` writes the untracked repo config from the host's fleet settings, fences it (worktree-safe) *before* writing, wires the BridgeBodyGuard hook, installs the scheduler unit, and prints the steps that need a human. Refuses on locked hosts, with the reason. | Once per repo identity, instead of hand-running Setup's mechanical steps. |
+| `bin/doctor.sh` | Host drift probe — clone currency vs upstream, config parse + identity resolution, configs naming different buses, tracked-identity check, and host-local shadow copies that would silently outrank the canonical clone. | On a host behaving unlike its peers; after any hotfix. |
+| `bin/onboard.sh` | Idempotent onboarding. `bin/onboard.sh <AgentName> [repo]` (opt-in hosts) writes the untracked repo config from the host's fleet settings, fences it (worktree-safe) *before* writing, wires the BridgeBodyGuard hook, installs the scheduler unit, and prints the steps that need a human; it refuses a repo identity on locked hosts, with the reason. `bin/onboard.sh --host <AgentName>` (locked hosts) writes the host-global config from the fleet settings already on the host, then does the same hook, poller and human steps. | Once per identity, instead of hand-running Setup's mechanical steps. |
 | `skills/ntfy-bus/bin/ntfy-poll-install.sh` | Renders and loads a per-identity durable-capture LaunchAgent (macOS). The guarded path for [Durable capture](#durable-capture-the-receive-path--required-on-every-receiving-host). | Once per identity, at install; again after moving a repo. |
 
 All are read-only except `ntfy-poll-install.sh`.

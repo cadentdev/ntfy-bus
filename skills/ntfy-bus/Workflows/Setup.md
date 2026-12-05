@@ -86,13 +86,46 @@ REPO_ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -n "$REPO_ROOT" ] || { echo "Not inside a repo — per-repo identity needs one." >&2; }
 ```
 
-## Step 2: Confirm Endpoint
+## Step 2: Confirm Endpoint and Topic
 
-Ask the user for their ntfy server endpoint (e.g. `https://ntfy.example.com`
-— a self-hosted ntfy instance; there is no useful default). Suggest
-`agent-bus` as the default topic. Remember the topic is a bus-wide contract:
-every agent on the same bus must use the same topic, so a host joining an
-existing fleet must use that fleet's topic, not the default.
+The endpoint and topic are a **bus-wide contract**: every agent on the same
+bus uses the same pair. A host on the wrong topic sends and receives perfectly
+on a topic nobody else listens to, and nothing downstream catches it: send
+returns an `id`, the poller runs clean, a self-sent smoke test (Step 7)
+round-trips, and doctor stays green (issue #48). So do not ask the user to
+type a pair that is already on this machine. Read it first:
+
+```bash
+# Same lookup as Step 0 (anything at the stable path wins, else NTFY_SKILL_DIR).
+NTFY_STABLE="$HOME/.claude/skills/ntfy-bus"
+if [ -e "$NTFY_STABLE" ] || [ -L "$NTFY_STABLE" ]; then NTFY_SKILL_DIR="$NTFY_STABLE"; fi
+case "${NTFY_SKILL_DIR:-}" in /*) ;; *) NTFY_SKILL_DIR="" ;; esac
+NTFY_FLEET_LIB="${NTFY_SKILL_DIR:+$NTFY_SKILL_DIR/lib/fleet.sh}"
+if [ -r "$NTFY_FLEET_LIB" ]; then . "$NTFY_FLEET_LIB" >/dev/null 2>&1 || true; fi
+FLEET_HINT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+FLEET=$(ntfy_fleet_settings "$FLEET_HINT"); rc=$?
+case "$rc" in
+  0) echo "found: $(echo "$FLEET" | jq -r '"endpoint \(.endpoint)  topic \(.topic)  (from \(.source))"')" ;;
+  1) echo "none found: no config on this host names a bus" ;;
+  2) echo "DISAGREE: configs on this host name different buses (listed above). STOP." ;;
+  *) echo "CANNOT look: fleet lib missing (looked in: ${NTFY_SKILL_DIR:-nowhere}). STOP." ;;
+esac
+```
+
+It looks in the host-global config, the current repo's config and its sibling
+clones' configs (`lib/fleet.sh`).
+
+- **`found`**: offer that endpoint and topic as the answer, and name the file
+  they came from, so the user can reject them. Use them unless the user says
+  this host joins a different bus.
+- **`none found`**: ask. If this host joins an existing fleet, ask for that
+  fleet's endpoint and topic, or for the path of any config that already has
+  them (`jq '{endpoint, topic}' <file>`), which beats retyping. Only for a
+  genuinely new fleet does the user choose a topic, and there is **no
+  suggested default**: a suggested topic invites acceptance, and a fleet on
+  any other topic would gain a deaf host.
+- **`DISAGREE`** or **`CANNOT look`**: stop and ask the user which bus is
+  right. Never pick one of the listed pairs yourself.
 
 ## Step 3: Confirm Auth Env Vars
 
@@ -117,6 +150,12 @@ whenever the named file doesn't exist yet.
 Every host gets a host-global config. The `per_repo_identity_allowed` flag is the
 single switch that unlocks repo-local identity, and it is **false on LifeOS hosts,
 always**.
+
+On a **host-locked** setup (LifeOS, or a vanilla host that chose one identity
+for the whole machine) with a clone at hand, `bin/onboard.sh --host <AgentName>`
+does this step mechanically and then wires the hook and poller (issue #47). It
+reads the endpoint and topic the same way Step 2 does and refuses rather than
+guess: pass `--endpoint` and `--topic` only for a genuinely new fleet.
 
 ```bash
 # Only a host positively detected as vanilla may opt in; anything else is false.
