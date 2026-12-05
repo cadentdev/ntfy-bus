@@ -208,4 +208,27 @@ if command -v zsh >/dev/null 2>&1; then
     "$(zsh -c '. "$1"; printf "one\ntw" | bus_complete_lines' _ "$SKILL_ROOT/lib/routing.sh")"
 fi
 
+assert_eq "empty input gives nothing" "" "$(printf '' | bus_complete_lines)"
+assert_eq "a bare newline is one empty line" "1" "$(printf '\n' | bus_complete_lines | wc -l | tr -d ' ')"
+
+echo "R29: bus_complete_lines — no NUL reaches \`read\`, and a followed line is not held back (#75)"
+# bash 3.2's read (macOS /bin/bash) stops at a NUL. If no NUL byte leaves the
+# reader, every shell's read sees the whole line, so this pins the bug on any bash.
+assert_eq "a NUL-led line is kept whole" '{"id":"a"}' "$(printf '\0\0{"id":"a"}\n' | bus_complete_lines)"
+assert_eq "a mid-line NUL does not cut the line" '{"id":"a","t":"xy"}' \
+  "$(printf '{"id":"a","t":"x\0y"}\n' | bus_complete_lines)"
+assert_eq "no NUL byte in the output" "0" \
+  "$(printf '\0a\0\nb\0\n\0\n' | bus_complete_lines | LC_ALL=C tr -cd '\000' | wc -c | tr -d ' ')"
+assert_eq "a NUL-only line is still one line" "3" \
+  "$(printf 'a\n\0\0\nb\n' | bus_complete_lines | wc -l | tr -d ' ')"
+# The daemon reads a `tail -F` that never ends. A buffering filter (tr into a
+# pipe) would hold the first line until 4 KB more arrived; this one must not.
+_r29_0=$SECONDS
+_r29=$( { printf 'first\n'; sleep 4; printf 'second\n'; } | bus_complete_lines \
+  | { IFS= read -r l; printf '%s@%s' "$l" "$SECONDS"; } )
+_r29_t=$(( ${_r29#*@} - _r29_0 ))
+assert_eq "a followed line comes through" "first" "${_r29%@*}"
+if [ "$_r29_t" -lt 3 ]; then pass "it comes through at once (${_r29_t}s, not after the writer's next line)"
+else fail "it comes through at once (took ${_r29_t}s: the reader buffers)"; fi
+
 finish

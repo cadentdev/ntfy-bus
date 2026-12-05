@@ -21,7 +21,8 @@
 #                              deliver what inbox_objects recovers from it.
 #                              Valid JSON that is not a message (42, null,
 #                              []) is not unreadable, just skipped.
-# Shell: bus_complete_lines (end of this file) drops a last line that has no
+# Shell: bus_complete_lines (end of this file) is the one inbox line reader for
+# both wakers: it strips NULs (issue #75) and drops a last line that has no
 # newline yet (issue #68).
 #   msg_key                 -> the dedup key for a message: its .id, or
 #                              "time:title" when the id is missing or empty.
@@ -137,19 +138,30 @@ def msg_key:
   | gsub("[\t\n\r\u001f]"; " ");
 '
 
-# bus_complete_lines: stdin -> only the lines that END in a newline (issue #68).
-# A last line with no newline may still be being written, so it is held back
-# for a later read instead of being called unreadable. `read` fails on such a
-# line, which is the whole trick. NULs are stripped first: bash 3.2's `read`
-# (macOS /bin/bash) stops at a NUL, bash 5 drops them; tr makes every shell
-# see the same line. bash and zsh, so Workflow snippets can call it.
-# LC_ALL=C on tr is load-bearing: in a UTF-8 locale macOS tr quits with
-# "Illegal byte sequence" at the first invalid byte (a write torn mid-emoji)
-# and every line after it is gone from the scan. In C it passes bytes through.
-# `local` keeps the loop variable out of the caller: in zsh the last stage of
-# a pipeline runs in the current shell.
+# bus_complete_lines: stdin -> only the lines that END in a newline, with every
+# NUL byte removed. The ONE inbox line reader: the session waker scans through
+# it and the durable daemon follows `tail -F` through it.
+#
+# Why NULs go: bash 3.2's `read` (macOS /bin/bash, which launchd runs the
+# daemon under) stops at a NUL, and bash 5 drops them. A crash can leave NULs
+# in the inbox; read raw, a NUL-led line read as empty (a message skipped with
+# no notice) and a mid-line NUL cut a good message into an UNREADABLE one
+# (issue #75). With them gone every shell sees the same line.
+# Why a last line with no newline is held back (issue #68): it may still be
+# being written, so it waits for a later read instead of being called
+# unreadable. At EOF a sentinel is appended with no newline; the last thing jq
+# emits is then either the bare sentinel (the input ended in a newline) or a
+# partial line glued to it, and both are dropped. A `tail -F` never reaches
+# EOF, so the daemon never sees the sentinel.
+# Why jq and not tr: tr buffers when it writes to a pipe, which would hold a
+# followed message back until 4 KB more arrived. jq --unbuffered flushes each
+# line as it is read, and jq is already on the floor. jq also never quits on an
+# invalid UTF-8 byte (macOS tr in a UTF-8 locale did, losing every later line);
+# it passes the line on with U+FFFD in place of the byte, as the routing jq
+# downstream would read it anyway.
+# Plain pipeline, no shell loop: nothing leaks into the caller, bash or zsh.
 # Use it in front of any scan that REPORTS unreadable lines.
 bus_complete_lines() {
-  local _bus_l
-  LC_ALL=C tr -d '\000' | while IFS= read -r _bus_l; do printf '%s\n' "$_bus_l"; done
+  { cat; printf '\000ntfy-bus:eof'; } \
+    | jq -R -r --unbuffered 'select(endswith("\u0000ntfy-bus:eof") | not) | gsub("\u0000"; "")'
 }

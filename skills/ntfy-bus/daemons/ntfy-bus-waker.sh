@@ -230,11 +230,6 @@ match_scan() {
       | "\(msg_key)\u001f\(.time | if type == "number" then (try (todate | .[0:10]) catch "undated") else "undated" end)\u001f\(.title // "" | tostring | fold)")
       ' 2>/dev/null
 }
-# Only newline-terminated lines (bus_complete_lines, lib/routing.sh): a line
-# still being written is left for a later scan (the in-arm baseline is a
-# newline count, so it is picked up once complete). It also strips the NULs
-# a crash leaves, which made bash 3.2 lose the line unreported.
-complete_lines() { bus_complete_lines; }
 # Replace an unreadable line's text with "unreadable:<crc>:<bytes>" (POSIX
 # cksum) so its ledger key is short and one line. Messages pass through.
 rekey() {
@@ -247,7 +242,12 @@ rekey() {
   done
 }
 # The whole pipeline every scan uses: stdin = raw inbox lines.
-scan() { complete_lines | match_scan | rekey; }
+# bus_complete_lines (lib/routing.sh) is the line reader both wakers share:
+# only newline-terminated lines pass (a line still being written is left for a
+# later scan; the in-arm baseline is a newline count, so it is picked up once
+# complete), and the NULs a crash leaves are stripped, which made bash 3.2 lose
+# the line unreported (issues #68, #75).
+scan() { bus_complete_lines | match_scan | rekey; }
 # Why US and not TAB: tab is IFS-whitespace, so `read` collapses an empty field
 # and shifts the rest left (a date read as an id). US is not whitespace, so
 # fields stay put. Why try/catch on the date: an unconvertible .time (1e18)
