@@ -10,6 +10,27 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.10] — 2026-12-05
+
+The durable daemon no longer loses a message to a NUL byte on macOS.
+
+### Fixed
+- **The durable daemon reads NUL bytes safely under macOS `/bin/bash` 3.2**
+  (#75). Its bare `read` stopped at a NUL: a line that started with NULs (what
+  a crash can leave) read as empty and the message was skipped with no
+  notice, and a NUL inside a line cut a good message into an `UNREADABLE`
+  notice. Both are now delivered whole.
+
+### Changed
+- **Both wakers share one inbox line reader**, `bus_complete_lines` in
+  `lib/routing.sh`. It now strips NULs and holds back an unfinished last line
+  with one `jq -R --unbuffered`, in place of `tr` and a shell loop. `tr`
+  buffers when it writes to a pipe, which would have held a followed message
+  back, so it could not go in front of the daemon's `tail -F`. Invalid UTF-8
+  bytes now reach the routing step as U+FFFD, as that step already read them.
+  An unreadable line holding such a byte gets a new ledger key, so the daemon
+  may report it once more after the upgrade.
+
 ## [0.3.9] — 2026-12-05
 
 The durable daemon reports unreadable inbox lines too.
@@ -35,7 +56,7 @@ The durable daemon reports unreadable inbox lines too.
 - Under macOS `/bin/bash` 3.2 the daemon's `read` still stops at a NUL byte,
   so a line holding one is cut short (reported as unreadable, or skipped if
   it starts with NUL). The session waker strips NULs; the daemon does not
-  yet. This was true before 0.3.9 too.
+  yet. This was true before 0.3.9 too. Fixed in 0.3.10 (#75).
 
 ## [0.3.8] — 2026-12-01
 

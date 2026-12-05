@@ -167,7 +167,13 @@ while [ ! -f "$INBOX" ]; do sleep 5; done
 # never gets a raw escape code. Each object is routed inside its own try: one
 # odd object (a non-string title, say) is dropped alone, as it was before
 # -R, and does not take the other messages on its line down with it.
-tail -n "$STARTUP_TAIL" -F "$INBOX" | while IFS= read -r line; do
+#
+# Lines come through bus_complete_lines (lib/routing.sh), the same reader the
+# session waker uses. A bare `read` under macOS /bin/bash (3.2) stops at a NUL:
+# a NUL-led message was skipped unreported and a mid-line NUL turned a good
+# message into an UNREADABLE notice (issue #75). The reader strips NULs without
+# buffering, so a followed message is not held back.
+tail -n "$STARTUP_TAIL" -F "$INBOX" | bus_complete_lines | while IFS= read -r line; do
   TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)   # portable; BSD date has no -I
   BADKEY="unreadable:$(printf '%s' "$line" | cksum | tr ' ' ':')"
   OUT=$(printf '%s' "$line" | jq -R -c --arg f "$FILTERS" --arg self "$SELF" \

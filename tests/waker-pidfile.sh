@@ -206,4 +206,24 @@ assert_eq "restart re-reports nothing, delivers the fresh one (wake-log)" "7" "$
 assert_eq "restart re-reports nothing, notifies the fresh one (notify)" "7" "$(wc -l < "$NL_LOG" 2>/dev/null | tr -d ' ')"
 cleanup
 
+echo "W11: the daemon delivers NUL-led and mid-NUL messages, promptly (issue #75)"
+# Under macOS /bin/bash (3.2) a bare read stopped at a NUL: a NUL-led line read
+# as empty (skipped, no notice) and a mid-line NUL cut a good message into an
+# UNREADABLE notice. The daemon now reads through bus_complete_lines, which
+# strips NULs without buffering. On bash 5 the old code also passed this (its
+# read drops NULs); R29 in tests/routing.sh pins the reader on any bash.
+daemon_env
+WL="$ROOT/.claude/ntfy-bus.wake.log"
+NTFY_HOME="$ROOT" bash "$DAEMON" > "$ROOT/d.out" 2>&1 & DP=$!
+sleep 2
+printf '\0\0\0{"event":"message","id":"n1","time":1,"title":"Dana->TestAgent: after crash NULs","message":"b"}\n' >> "$INBOX"
+printf '{"event":"message","id":"n2","time":2,"title":"Dana->TestAgent: mid\0NUL","message":"b"}\n' >> "$INBOX"
+i=0; while [ $i -lt 3 ] && [ "$(cat "$WL" 2>/dev/null | wc -l | tr -d ' ')" != 2 ]; do sleep 1; i=$((i+1)); done
+kill -TERM "$DP" 2>/dev/null; wait "$DP" 2>/dev/null
+assert_contains "NUL-led message delivered" "$WL" 'after crash NULs'
+assert_contains "mid-NUL message delivered whole" "$WL" 'midNUL'
+assert_eq "no UNREADABLE notice for either" "0" "$(grep -c 'UNREADABLE' "$WL" 2>/dev/null)"
+assert_eq "both arrive within 3s (no buffering)" "2" "$(wc -l < "$WL" 2>/dev/null | tr -d ' ')"
+cleanup
+
 finish
