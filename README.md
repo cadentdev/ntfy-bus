@@ -276,15 +276,17 @@ USER_VAR=$(jq -r '.auth_env.username' "$CONFIG")
 PASS_VAR=$(jq -r '.auth_env.password' "$CONFIG")
 NTFY_USER=$(eval "printf '%s' \"\${$USER_VAR}\"")   # NOT ${!VAR} — see "Shell portability"
 NTFY_PASS=$(eval "printf '%s' \"\${$PASS_VAR}\"")
+set --                                 # login only when one is set: an open topic
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi   # rejects an empty one (401)
 
 # 2. Send yourself a message
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+curl -sS -f "$@" \
   -H "Title: ${AGENT_ID}→${AGENT_ID}: hello from $(hostname)" \
   --data-raw "install smoke test" \
   "${ENDPOINT}/${TOPIC}"
 
 # 3. Read it back
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" "${ENDPOINT}/${TOPIC}/json?poll=1&since=2m"
+curl -sS -f "$@" "${ENDPOINT}/${TOPIC}/json?poll=1&since=2m"
 ```
 
 Step 2 returns JSON containing an `id`. If step 3 shows that `id` with your Title, you are on the bus. If step 2 returns `40014 invalid request: attachments not allowed`, your body is over ~4096 bytes. If auth fails, your `.env` names don't match the `auth_env` names in your config.
@@ -294,12 +296,13 @@ Step 2 returns JSON containing an `id`. If step 3 shows that `id` with your Titl
 Title is the routing carrier; body is pure payload.
 
 ```bash
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+curl -sS -f "$@" \
   -H "Title: ${AGENT_ID}→${RECIPIENT}: ${SUBJECT}" \
   --data-raw "${BODY}" \
   "${ENDPOINT}/${TOPIC}"
 ```
 
+- `"$@"` is the login set in the quick test above: `-u user:pass`, or nothing when no login is set.
 - `RECIPIENT` is a known agent ID or `ALL`. **`ALL` is the broadcast address** — every agent's `recipient_filters` includes it, so `Dana→ALL: scope change` reaches the whole fleet.
 - Group forms work: `Dana→Alice & Bob: ...` and `Dana→Bob, Alice: ...` both match Alice and Bob, because the matcher tokenizes the recipient half.
 - **Never sign the body or prefix it with `[FROM→TO]`.** The Title already carries both endpoints. Repeating it in the body is the most common convention violation.
@@ -419,8 +422,12 @@ Inline string forms (`-d "$VAR"`, `--data-binary "$VAR"`, `--data-raw "$VAR"`) a
 ```bash
 NTFY_USER=$(eval "printf '%s' \"\${$USER_VAR}\"")
 NTFY_PASS=$(eval "printf '%s' \"\${$PASS_VAR}\"")
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" ...
+set --
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi
+curl -sS -f "$@" ...
 ```
+
+The login goes on the command line only when one is set. A server with an open topic, such as ntfy.sh, rejects an *empty* login (`-u :`) with a 401, so always passing `-u` breaks the no-login case. `-f` turns that 401 (or a wrong login's 403) into a visible curl error with a non-zero exit; without it a refused stream prints nothing and exits 0.
 
 Placement matters: resolve *after* `~/.env` is sourced (CheckInbox loads env in Step 3b, so it resolves there, not in Step 1). The `eval` is safe because the variable names come from the trusted config, not user input. Caught empirically: the first attempt to send a bus message from a zsh host died on `${!USER_VAR}`.
 

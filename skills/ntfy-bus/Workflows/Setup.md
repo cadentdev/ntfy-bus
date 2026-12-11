@@ -348,8 +348,12 @@ to the human — it is pure boilerplate and needs doing once per host, ever.
 ## Step 7: Smoke Test (capture path)
 
 ```bash
+# Send the login only when one is set: an open topic (e.g. on ntfy.sh) rejects
+# an EMPTY login with a 401. -f turns a refusal into a visible curl error.
+set --
+if [ -n "${NTFY_USERNAME:-}${NTFY_PASSWORD:-}" ]; then set -- -u "${NTFY_USERNAME:-}:${NTFY_PASSWORD:-}"; fi
 echo "smoke test from $(hostname)" \
-  | curl -s -u "${NTFY_USERNAME}:${NTFY_PASSWORD}" \
+  | curl -sS -f "$@" \
       -H "Title: ${AGENT_ID}→${AGENT_ID}: setup smoke" \
       --data-binary @- \
       "${ENDPOINT}/${TOPIC}" \
@@ -375,8 +379,10 @@ apply. `Setup` as the sender also stays clear of the noise-sender mute list,
 which `cron`/`bot`-style names would trip:
 
 ```bash
+set --
+if [ -n "${NTFY_USERNAME:-}${NTFY_PASSWORD:-}" ]; then set -- -u "${NTFY_USERNAME:-}:${NTFY_PASSWORD:-}"; fi
 echo "wake test from $(hostname)" \
-  | curl -s -u "${NTFY_USERNAME}:${NTFY_PASSWORD}" \
+  | curl -sS -f "$@" \
       -H "Title: Setup→${AGENT_ID}: wake test" \
       --data-binary @- \
       "${ENDPOINT}/${TOPIC}" \

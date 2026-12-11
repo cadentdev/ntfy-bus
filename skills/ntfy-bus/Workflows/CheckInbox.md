@@ -106,9 +106,16 @@ set -a; . "$HOME/.env" 2>/dev/null; . "$HOME/.claude/.env" 2>/dev/null; set +a
 # zsh, and POSIX sh. The names come from the trusted config.
 NTFY_USER=$(eval "printf '%s' \"\${$AUTH_USER_VAR}\"")
 NTFY_PASS=$(eval "printf '%s' \"\${$AUTH_PASS_VAR}\"")
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+# Send the login only when one is set: an open topic (e.g. on ntfy.sh) rejects
+# an EMPTY login with a 401. -f makes a refused read a visible curl error, not
+# an empty inbox.
+set --
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi
+curl -sS -f "$@" \
   "$ENDPOINT/$TOPIC/json?poll=1&since=10m"
 ```
+
+If curl reports an error (for example `returned error: 401`), say so and stop: the read failed, the inbox is not empty.
 
 Filter the resulting JSONL stream by Title routing identically to Step 3a.
 
