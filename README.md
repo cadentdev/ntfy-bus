@@ -31,7 +31,7 @@ A **host**, throughout these docs, is one user account on one machine — everyt
 
 ## Repo layout (plugin-shaped)
 
-The skill proper lives at `skills/ntfy-bus/` (Claude Code plugin layout; manifest at `.claude-plugin/plugin.json`) — `SKILL.md`, `Workflows/`, `lib/`, `hooks/`, `daemons/`, `systemd/`, `launchd/`, and `statusline/` all live under it. Repo-root `bin/` holds maintainer and host tooling (portability gate, host drift probe, poller installer, waker status — see [Repo tooling (`bin/`)](#repo-tooling-bin)) and `tests/` the hermetic suite; neither is part of the installed skill. Note the consequence for plugin installs, which copy only the skill subdirectory: `bin/` is reachable **only from a clone**. Install by symlinking `skills/ntfy-bus` into your skills directory (below) or via the plugin path.
+The skill proper lives at `skills/ntfy-bus/` (Claude Code plugin layout; manifest at `.claude-plugin/plugin.json`) — `SKILL.md`, `Workflows/`, `lib/`, `hooks/`, `daemons/`, `systemd/`, `launchd/`, and `statusline/` all live under it. Repo-root `bin/` holds maintainer and host tooling (portability gate, host drift probe, poller installer, waker status — see [Repo tooling (`bin/`)](#repo-tooling-bin)) and `tests/` the hermetic suite; neither is part of the installed skill. A plugin install copies the **whole repo** (the marketplace entry's `source` is `./`) into a versioned cache, `~/.claude/plugins/cache/cadentdev/ntfy-bus/<version>/`, whose path changes on every update. So repo-root `bin/` is present there, but treat it as reachable **only from a clone**: nothing stable can point at it. Install by symlinking `skills/ntfy-bus` into your skills directory (below) or via the plugin path.
 
 ## Installation
 
@@ -509,9 +509,10 @@ statement about who can reach it:
 - **`skills/ntfy-bus/bin/`** — ships *inside* the skill, so it is present on
   every install shape: clone, symlink, and plugin. Host-facing diagnostics
   belong here.
-- **repo-root `bin/`** — **clone-only**, because a plugin install copies
-  `skills/ntfy-bus/` and nothing else. Maintainer gates and one-time setup
-  tooling belong here.
+- **repo-root `bin/`** — **clone-only**. A plugin install does copy it (the
+  whole repo lands in the plugin cache), but at a versioned path that moves on
+  every update, so nothing stable can point at it. Maintainer gates and
+  one-time setup tooling belong here.
 
 The distinction is not cosmetic. A diagnostic you reach for mid-incident must
 not be the thing that is missing during the incident.

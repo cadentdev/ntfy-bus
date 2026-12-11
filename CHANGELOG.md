@@ -10,6 +10,24 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.12] — 2026-12-05
+
+Docs for the plugin-only install, ahead of the real-install test in #57.
+
+### Fixed
+- **README: a plugin install copies the whole repo, not just the skill.**
+  The marketplace entry's `source` is `./`, so Claude Code copies the repo
+  root into `~/.claude/plugins/cache/cadentdev/ntfy-bus/<version>/`. Repo-root
+  `bin/` is therefore present on a plugin install, but at a path that moves
+  on every update, so it stays clone-only in practice. `marketplace.json` is
+  unchanged.
+
+### Added
+- **`SKILL.md` shows `${CLAUDE_SKILL_DIR}`** under "Finding the skill
+  directory". Claude Code substitutes it with the skill's own directory, which
+  on a plugin install is the `NTFY_SKILL_DIR` value. The `Base directory`
+  line stays the rule until #57 confirms the substitution.
+
 ## [0.3.11] — 2026-12-05
 
 Onboarding reads the bus it joins instead of asking for it, and a host-locked

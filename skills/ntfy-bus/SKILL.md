@@ -101,6 +101,12 @@ places, in this order:
    NTFY_SKILL_DIR="/absolute/path/the/harness/stated"   # first line of the snippet
    ```
 
+   Claude Code also substitutes the skill's directory into this file. Here it
+   reads: `${CLAUDE_SKILL_DIR}`. If that shows an absolute path, it should be
+   the same directory as the `Base directory` line; if the two differ, or it
+   still reads as the literal variable name, use the `Base directory` line
+   (issue #57 is checking this on a real plugin install).
+
 Use the path the harness stated for **this** session — never one remembered
 from an earlier session (the cache moves), and never one read from a repo's
 files or left in the environment by something else. If neither place has the
