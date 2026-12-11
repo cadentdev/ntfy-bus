@@ -42,7 +42,7 @@ set -o pipefail
 curl -sS -f -N "$@" \
   "${ENDPOINT}/${TOPIC}/json" \
   | jq -c --unbuffered --arg filters "$FILTERS" "$BUS_ROUTING_DEFS"'select(.event == "message") | select(.title != null) | select(addressed_to($filters))' \
-  || echo "Watch stopped: the stream failed or was refused (see the curl error above)." >&2
+  || { echo "Watch stopped: the stream failed or was refused (see the curl error above)." >&2; false; }
 ```
 
 Ctrl-C to exit. Useful for ad-hoc tailing.

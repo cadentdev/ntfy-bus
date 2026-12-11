@@ -104,6 +104,7 @@ $CHECK3B" ;;
   run "$sh" "$WATCH"
   case "$OUT" in *401*) pass "curl's error shown" ;; *) fail "curl's error shown (got: '$OUT')" ;; esac
   case "$OUT" in *"Watch stopped"*) pass "Watch says it stopped" ;; *) fail "Watch says it stopped (got: '$OUT')" ;; esac
+  assert_false "refused stream exits non-zero" test "$RC" -eq 0
   cleanup
 done
 
