@@ -32,6 +32,11 @@ plugin-only install test (#57) against a public ntfy.sh topic.
   It also passes `--unbuffered` to jq, for the same reason when Watch's output
   goes to a pipe.
 
+- **CheckInbox's HTTP path shows its filter.** Step 3b said to filter
+  "identically to Step 3a", whose command reads a local file, so an agent had
+  to rewrite the command. Step 3b now shows the whole pipe: the poll into the
+  same `lib/routing.sh` matcher.
+
 ### Added
 - `tests/workflow-login.sh`: runs the snippets from the docs against a fake
   curl, with and without a login, and checks `-N` and the refused-stream case.

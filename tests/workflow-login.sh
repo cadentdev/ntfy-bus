@@ -99,6 +99,16 @@ $CHECK3B" ;;
   assert_eq "clean stream exits 0" 0 "$RC"
   cleanup
 
+  echo "L4b ($sh): CheckInbox HTTP path filters the poll itself"
+  new_env; fake_curl ok
+  printf '%s\n' '{"event":"message","id":"m1","title":"Someone→TestAgent: hi","message":"b"}' \
+    '{"event":"message","id":"m2","title":"Someone→Other: no","message":"b"}' > "$ROOT/fake.out"
+  run "$sh" "$CHECK1
+$CHECK3B"
+  case "$OUT" in *'"id":"m1"'*) pass "addressed message shown" ;; *) fail "addressed message shown (got: '$OUT')" ;; esac
+  case "$OUT" in *'"id":"m2"'*) fail "other mail hidden" ;; *) pass "other mail hidden" ;; esac
+  cleanup
+
   echo "L5 ($sh): a refused Watch stream is visible"
   new_env; fake_curl refuse
   run "$sh" "$WATCH"
