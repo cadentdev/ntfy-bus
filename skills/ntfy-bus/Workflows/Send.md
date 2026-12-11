@@ -28,6 +28,10 @@ PASS_VAR=$(jq -r '.auth_env.password' "$CONFIG")
 # works in bash, zsh, and POSIX sh. The names come from the trusted config.
 NTFY_USER=$(eval "printf '%s' \"\${$USER_VAR}\"")
 NTFY_PASS=$(eval "printf '%s' \"\${$PASS_VAR}\"")
+# Send the login only when one is set. An open topic (e.g. on ntfy.sh) rejects
+# an EMPTY login with a 401. The curl calls below pass the login as "$@".
+set --
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi
 ```
 
 ## Step 2: Validate Recipient
@@ -81,7 +85,7 @@ Two curl forms cover the common cases. Both preserve newlines and both avoid the
 **Inline body — use `--data-raw`:** preserves newlines, treats `@` literally.
 
 ```bash
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+curl -sS -f "$@" \
   -H "Title: ${AGENT_ID}→${RECIPIENT}: ${SUBJECT}" \
   --data-raw "${BODY}" \
   "${ENDPOINT}/${TOPIC}"
@@ -90,11 +94,15 @@ curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
 **File body — use `--data-binary @file`** (NOT `-d @file`, which silently strips CR/LF):
 
 ```bash
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+curl -sS -f "$@" \
   -H "Title: ${AGENT_ID}→${RECIPIENT}: ${SUBJECT}" \
   --data-binary @"${BODY_FILE}" \
   "${ENDPOINT}/${TOPIC}"
 ```
+
+Run Step 1 and the send in the same shell: the login travels in `"$@"`, which
+Step 1 sets. `-f` makes a refused send (wrong login, 401/403) a visible curl
+error with a non-zero exit instead of an error JSON that is easy to misread.
 
 **Critical:** Body is pure payload. Do NOT prefix with `[FROM→TO]` or sign with `—${AGENT_ID}`. The Title carries both endpoints.
 

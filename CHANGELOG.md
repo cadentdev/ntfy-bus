@@ -10,6 +10,37 @@ change behavior (each such change is called out under **Security** or
 The root `VERSION` file is the source of truth; `bin/check.sh` §10 enforces
 that it, this file's top entry, and `.claude-plugin/plugin.json` agree.
 
+## [0.3.13] — 2026-12-11
+
+Two bugs in the shipped Send, CheckInbox and Watch commands, found by the
+plugin-only install test (#57) against a public ntfy.sh topic.
+
+### Fixed
+- **The login is sent only when one is set.** Every documented curl passed
+  `-u "${NTFY_USER}:${NTFY_PASS}"`, so with no login configured the server got
+  an empty login (`-u :`), and ntfy.sh answers that with a 401 even on an open
+  topic. The Send, CheckInbox, Watch and Setup smoke-test snippets (and the
+  README copies) now build the login into `"$@"` only when a user or password
+  is set. A token-only login (empty user, token as password) still goes out.
+- **A refused Watch stream is visible.** The Watch tail used `curl -s`, so a
+  401 streamed nothing into jq and exited 0, which looks like a quiet bus. It
+  now uses `-sS -f` with `pipefail`, prints curl's error and a "Watch stopped"
+  line, and exits non-zero. Send and CheckInbox also use `-sS -f`, so a
+  refused send or read is an error rather than an error JSON or an empty list.
+- **Watch no longer holds messages back.** Its curl lacked `-N`, so live
+  messages sat in curl's buffer (0 of 2 shown in the test; 2 of 2 with `-N`).
+  It also passes `--unbuffered` to jq, for the same reason when Watch's output
+  goes to a pipe.
+
+- **CheckInbox's HTTP path shows its filter.** Step 3b said to filter
+  "identically to Step 3a", whose command reads a local file, so an agent had
+  to rewrite the command. Step 3b now shows the whole pipe: the poll into the
+  same `lib/routing.sh` matcher.
+
+### Added
+- `tests/workflow-login.sh`: runs the snippets from the docs against a fake
+  curl, with and without a login, and checks `-N` and the refused-stream case.
+
 ## [0.3.12] — 2026-12-05
 
 Docs for the plugin-only install, ahead of the real-install test in #57.

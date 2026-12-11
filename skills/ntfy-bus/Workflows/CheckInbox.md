@@ -97,20 +97,38 @@ Drop messages where `.topic == "system"` (those are watcher breadcrumbs).
 
 ## Step 3b: Read from HTTP (vanilla host path)
 
-Load auth from env, then poll:
+Load auth from env, then poll and filter by Title routing in one pipe, with the same matcher as Step 3a:
 
 ```bash
+# Same lookup as Step 1 — this snippet may run in a fresh shell.
+NTFY_STABLE="$HOME/.claude/skills/ntfy-bus"
+if [ -e "$NTFY_STABLE" ] || [ -L "$NTFY_STABLE" ]; then NTFY_SKILL_DIR="$NTFY_STABLE"; fi
+case "${NTFY_SKILL_DIR:-}" in /*) ;; *) unset NTFY_SKILL_DIR ;; esac
+. "${NTFY_SKILL_DIR:?must be the absolute path of the skill directory (see Finding the skill directory in SKILL.md)}/lib/routing.sh"
 set -a; . "$HOME/.env" 2>/dev/null; . "$HOME/.claude/.env" 2>/dev/null; set +a
 # Resolve the env-var NAMES to their values portably. bash's ${!VAR} indirect
 # expansion is a parse error in zsh ("bad substitution"); eval works in bash,
 # zsh, and POSIX sh. The names come from the trusted config.
 NTFY_USER=$(eval "printf '%s' \"\${$AUTH_USER_VAR}\"")
 NTFY_PASS=$(eval "printf '%s' \"\${$AUTH_PASS_VAR}\"")
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
-  "$ENDPOINT/$TOPIC/json?poll=1&since=10m"
+# Send the login only when one is set: an open topic (e.g. on ntfy.sh) rejects
+# an EMPTY login with a 401. -f makes a refused read a visible curl error, not
+# an empty inbox.
+set --
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi
+set -o pipefail
+FILTERS=$(printf '%s' "$RECIPIENT_FILTERS" | jq -r 'join("|")')
+curl -sS -f "$@" \
+  "$ENDPOINT/$TOPIC/json?poll=1&since=10m" \
+  | jq -R -c --arg filters "$FILTERS" "$BUS_ROUTING_DEFS"'
+      inbox_objects |
+      select(.event == "message") |
+      select(.title != null) |
+      select(addressed_to($filters))
+    '
 ```
 
-Filter the resulting JSONL stream by Title routing identically to Step 3a.
+If curl reports an error (for example `returned error: 401`), say so and stop: the read failed, the inbox is not empty.
 
 ## Step 4: Format Output
 

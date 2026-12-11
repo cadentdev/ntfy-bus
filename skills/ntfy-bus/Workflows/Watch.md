@@ -31,13 +31,26 @@ FILTERS=$(jq -r '.recipient_filters | join("|")' "$CONFIG")
 # zsh, and POSIX sh. The names come from the trusted config.
 NTFY_USER=$(eval "printf '%s' \"\${$USER_VAR}\"")
 NTFY_PASS=$(eval "printf '%s' \"\${$PASS_VAR}\"")
+# Send the login only when one is set. An open topic (e.g. on ntfy.sh) rejects
+# an EMPTY login with a 401, so "-u :" breaks a server that needs no login.
+set --
+if [ -n "${NTFY_USER}${NTFY_PASS}" ]; then set -- -u "${NTFY_USER}:${NTFY_PASS}"; fi
+# A refused stream must not look like a quiet bus: -f turns a 401/403/404 into
+# a curl error, -S prints it, and pipefail makes the exit status say so.
+set -o pipefail
 
-curl -s -u "${NTFY_USER}:${NTFY_PASS}" \
+curl -sS -f -N "$@" \
   "${ENDPOINT}/${TOPIC}/json" \
-  | jq -c --arg filters "$FILTERS" "$BUS_ROUTING_DEFS"'select(.event == "message") | select(.title != null) | select(addressed_to($filters))'
+  | jq -c --unbuffered --arg filters "$FILTERS" "$BUS_ROUTING_DEFS"'select(.event == "message") | select(.title != null) | select(addressed_to($filters))' \
+  || { echo "Watch stopped: the stream failed or was refused (see the curl error above)." >&2; false; }
 ```
 
 Ctrl-C to exit. Useful for ad-hoc tailing.
+
+Keep `-N` and `--unbuffered`: without them curl and jq hold messages in their
+buffers, so a live message shows up late or not at all. And keep `-f`: without
+it a refused login streams nothing and exits 0, which looks exactly like a quiet
+bus.
 
 ## Background Daemon (LifeOS hosts)
 
